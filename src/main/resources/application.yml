@@ -1,0 +1,63 @@
+spring:
+  application:
+    name: raizes-do-nordeste
+
+  # Carrega as variáveis do arquivo .env (se existir) na raiz do projeto
+  config:
+    import: optional:file:.env[.properties]
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:raizes_nordeste}
+    username: ${DB_USERNAME:raizes}
+    password: ${DB_PASSWORD:raizes}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      # O schema é responsabilidade do Liquibase; o Hibernate só valida
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+    # "seed" carrega os dados iniciais; deixe vazio em produção
+    contexts: ${LIQUIBASE_CONTEXTS:seed}
+
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-stacktrace: never
+
+app:
+  security:
+    jwt:
+      # Segredo HMAC (mínimo 32 caracteres). Defina JWT_SECRET no .env
+      secret: ${JWT_SECRET:troque-este-segredo-de-desenvolvimento-com-32+chars}
+      expiration-seconds: ${JWT_EXPIRATION_SECONDS:3600}
+      issuer: raizes-do-nordeste
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
