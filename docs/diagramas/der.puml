@@ -1,0 +1,254 @@
+@startuml der
+' =====================================================================
+'  DER — Rede "Raízes do Nordeste" (PostgreSQL)
+'  Notação: pé-de-galinha (IE). PK = chave primária, FK = chave estrangeira,
+'  UK = única, NN = NOT NULL. Enums armazenados como VARCHAR + CHECK.
+' =====================================================================
+!theme plain
+hide circle
+skinparam linetype ortho
+skinparam nodesep 60
+skinparam ranksep 70
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam ArrowColor #444444
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+  HeaderBackgroundColor #F2E6D0
+}
+
+title DER — Rede "Raízes do Nordeste"
+
+' ---------------------------------------------------------------- Rede
+package "Rede / Unidades" #FBF7F0 {
+  entity "unidade" as unidade {
+    * id : BIGINT <<PK>>
+    --
+    * nome : VARCHAR(120)
+    * cidade : VARCHAR(80)
+    * uf : CHAR(2)
+    * regiao : VARCHAR(15) <<CHECK>>
+    * tipo_cozinha : VARCHAR(10) <<CHECK>>
+    * horario_abertura : TIME
+    * horario_fechamento : TIME
+    * ativa : BOOLEAN
+    * criado_em : TIMESTAMPTZ
+  }
+
+  entity "produto" as produto {
+    * id : BIGINT <<PK>>
+    --
+    * nome : VARCHAR(120) <<UK>>
+      descricao : VARCHAR(500)
+    * categoria : VARCHAR(20) <<CHECK>>
+    * exige_cozinha_completa : BOOLEAN
+      disponivel_de : DATE
+      disponivel_ate : DATE
+    * ativo : BOOLEAN
+    * criado_em : TIMESTAMPTZ
+  }
+
+  entity "cardapio_unidade" as cardapio {
+    * id : BIGINT <<PK>>
+    --
+    * unidade_id : BIGINT <<FK>>
+    * produto_id : BIGINT <<FK>>
+    * preco : NUMERIC(10,2) [CHECK > 0]
+    * ativo : BOOLEAN
+    --
+    UK (unidade_id, produto_id)
+  }
+
+  entity "estoque" as estoque {
+    * id : BIGINT <<PK>>
+    --
+    * unidade_id : BIGINT <<FK>>
+    * produto_id : BIGINT <<FK>>
+    * quantidade : INTEGER [CHECK >= 0]
+    * versao : BIGINT
+    * atualizado_em : TIMESTAMPTZ
+    --
+    UK (unidade_id, produto_id)
+  }
+
+  entity "movimentacao_estoque" as mov {
+    * id : BIGINT <<PK>>
+    --
+    * estoque_id : BIGINT <<FK>>
+      pedido_id : BIGINT <<FK>>
+      usuario_id : BIGINT <<FK>>
+    * tipo : VARCHAR(15) <<CHECK>>
+    * quantidade : INTEGER [CHECK <> 0]
+      motivo : VARCHAR(255)
+    * criado_em : TIMESTAMPTZ
+  }
+}
+
+' ---------------------------------------------------------------- Pessoas
+package "Usuários / LGPD" #F0F5FB {
+  entity "usuario" as usuario {
+    * id : BIGINT <<PK>>
+    --
+    * nome : VARCHAR(120)
+    * email : VARCHAR(160) <<UK>>
+    * senha_hash : VARCHAR(100)
+      telefone : VARCHAR(20)
+      data_nascimento : DATE
+    * perfil : VARCHAR(15) <<CHECK>>
+      unidade_id : BIGINT <<FK>>
+    * ativo : BOOLEAN
+      anonimizado_em : TIMESTAMPTZ
+    * criado_em : TIMESTAMPTZ
+    * atualizado_em : TIMESTAMPTZ
+  }
+
+  entity "consentimento" as consent {
+    * id : BIGINT <<PK>>
+    --
+    * usuario_id : BIGINT <<FK>>
+    * finalidade : VARCHAR(20) <<CHECK>>
+    * versao_termo : VARCHAR(10)
+    * concedido : BOOLEAN
+      ip_origem : VARCHAR(45)
+    * registrado_em : TIMESTAMPTZ
+  }
+
+  entity "fidelidade_movimento" as fid {
+    * id : BIGINT <<PK>>
+    --
+    * cliente_id : BIGINT <<FK>>
+      pedido_id : BIGINT <<FK>>
+    * tipo : VARCHAR(10) <<CHECK>>
+    * pontos : INTEGER [CHECK <> 0]
+    * criado_em : TIMESTAMPTZ
+  }
+}
+
+' ---------------------------------------------------------------- Pedidos
+package "Pedidos / Pagamentos" #F3FAF0 {
+  entity "pedido" as pedido {
+    * id : BIGINT <<PK>>
+    --
+    * unidade_id : BIGINT <<FK>>
+      cliente_id : BIGINT <<FK>>
+    * criado_por_id : BIGINT <<FK>>
+    * canal_pedido : VARCHAR(10) <<CHECK>>
+    * status : VARCHAR(25) <<CHECK>>
+    * forma_pagamento : VARCHAR(20) <<CHECK>>
+    * subtotal : NUMERIC(10,2)
+    * desconto : NUMERIC(10,2)
+    * total : NUMERIC(10,2) [CHECK >= 0]
+    * pontos_resgatados : INTEGER
+      motivo_cancelamento : VARCHAR(255)
+    * versao : BIGINT
+    * criado_em : TIMESTAMPTZ
+    * atualizado_em : TIMESTAMPTZ
+  }
+
+  entity "item_pedido" as item {
+    * id : BIGINT <<PK>>
+    --
+    * pedido_id : BIGINT <<FK>>
+    * produto_id : BIGINT <<FK>>
+    * quantidade : INTEGER [CHECK > 0]
+    * preco_unitario : NUMERIC(10,2)
+    * subtotal : NUMERIC(10,2)
+    --
+    UK (pedido_id, produto_id)
+  }
+
+  entity "pedido_status_historico" as hist {
+    * id : BIGINT <<PK>>
+    --
+    * pedido_id : BIGINT <<FK>>
+      status_anterior : VARCHAR(25)
+    * status_novo : VARCHAR(25)
+      usuario_id : BIGINT <<FK>>
+    * criado_em : TIMESTAMPTZ
+  }
+
+  entity "pagamento" as pagamento {
+    * id : BIGINT <<PK>>
+    --
+    * pedido_id : BIGINT <<FK>>
+    * idempotency_key : VARCHAR(80) <<UK>>
+    * status : VARCHAR(15) <<CHECK>>
+    * forma_pagamento : VARCHAR(20)
+    * valor : NUMERIC(10,2) [CHECK > 0]
+      transacao_externa_id : VARCHAR(80)
+      mensagem : VARCHAR(255)
+      payload_resposta : JSONB
+    * criado_em : TIMESTAMPTZ
+    * atualizado_em : TIMESTAMPTZ
+    --
+    UK parcial (pedido_id) WHERE status = 'APROVADO'
+  }
+}
+
+' ---------------------------------------------------------------- Auditoria
+package "Auditoria" #F7F0FA {
+  entity "auditoria_log" as audit {
+    * id : BIGINT <<PK>>
+    --
+      usuario_id : BIGINT <<FK>>
+    * acao : VARCHAR(50)
+    * entidade : VARCHAR(50)
+      entidade_id : VARCHAR(50)
+      detalhes : JSONB
+      ip_origem : VARCHAR(45)
+      request_id : VARCHAR(36)
+    * criado_em : TIMESTAMPTZ
+  }
+}
+
+' ================================================================ Relacionamentos
+' Rede
+unidade  ||--o{ cardapio : "oferece"
+produto  ||--o{ cardapio : "compõe"
+unidade  ||--o{ estoque  : "possui estoque próprio"
+produto  ||--o{ estoque  : "é estocado"
+estoque  ||--o{ mov      : "é movimentado"
+unidade  |o--o{ usuario  : "lota funcionários"
+
+' Pessoas / LGPD
+usuario  ||--o{ consent  : "registra"
+usuario  ||--o{ fid      : "acumula/resgata"
+
+' Pedidos
+unidade  ||--o{ pedido   : "recebe"
+usuario  |o--o{ pedido   : "cliente de"
+usuario  ||--o{ pedido   : "cria (operador)"
+pedido   ||--|{ item     : "contém"
+produto  ||--o{ item     : "é vendido em"
+pedido   ||--o{ hist     : "registra status"
+pedido   ||--o{ pagamento : "tem tentativas"
+pedido   |o--o{ mov      : "gera baixa/estorno"
+pedido   |o--o{ fid      : "gera pontos"
+
+' Auditoria
+usuario  |o--o{ audit    : "executa ação"
+
+legend right
+  **Enums (CHECK)**
+  regiao: NORTE, NORDESTE, CENTRO_OESTE, SUDESTE, SUL
+  tipo_cozinha: COMPLETA, REDUZIDA
+  categoria: TAPIOCA, CUSCUZ, SALGADO, BOLO, BEBIDA, CAFE, SOBREMESA, PRATO
+  perfil: CLIENTE, ATENDENTE, COZINHA, GERENTE, ADMIN
+  finalidade: FIDELIDADE, MARKETING
+  canal_pedido: APP, TOTEM, BALCAO, PICKUP, WEB
+  status (pedido): AGUARDANDO_PAGAMENTO, PAGO, EM_PREPARO,
+     PRONTO, ENTREGUE, CANCELADO
+  forma_pagamento: PIX, CARTAO_CREDITO, CARTAO_DEBITO, DINHEIRO, MOCK
+  status (pagamento): PENDENTE, APROVADO, RECUSADO, ERRO, ESTORNADO
+  tipo (estoque): ENTRADA, SAIDA, AJUSTE, VENDA, ESTORNO_VENDA
+  tipo (fidelidade): CREDITO, RESGATE, ESTORNO
+  --
+  **Restrições adicionais**
+  usuario: perfil IN (CLIENTE, ADMIN) OR unidade_id IS NOT NULL
+  produto: disponivel_de <= disponivel_ate
+  pedido: total = subtotal - desconto
+endlegend
+@enduml
