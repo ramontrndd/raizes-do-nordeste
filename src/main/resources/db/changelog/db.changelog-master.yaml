@@ -1,6 +1,6 @@
 databaseChangeLog:
-  # Cada alteração de schema fica em um arquivo numerado em changes/
-  # (ex.: 001-create-unidade.yaml). Dados iniciais usam context: seed.
+  # Inclui, em ordem alfabética, as migrations em SQL de changes/
+  # (ex.: 001-create-unidade.sql). Dados de demonstração usam context:seed.
   - includeAll:
       path: db/changelog/changes/
       errorIfMissingOrEmpty: false
