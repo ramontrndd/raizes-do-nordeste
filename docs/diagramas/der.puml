@@ -250,5 +250,7 @@ legend right
   usuario: perfil IN (CLIENTE, ADMIN) OR unidade_id IS NOT NULL
   produto: disponivel_de <= disponivel_ate
   pedido: total = subtotal - desconto
+  item_pedido: subtotal = quantidade * preco_unitario
+  auditoria_log: append-only (trigger bloqueia UPDATE/DELETE)
 endlegend
 @enduml
