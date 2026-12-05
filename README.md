@@ -21,8 +21,8 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Segurança base (JWT stateless, BCrypt) e documentação OpenAPI
 - [x] Modelo de dados (DER)
 - [x] Migrations do banco e dados iniciais (seed)
-- [ ] Padrão de erro da API
-- [ ] Autenticação e cadastro de usuários
+- [x] Padrão de erro da API
+- [x] Autenticação e cadastro de usuários
 - [ ] Unidades, produtos e cardápio por unidade
 - [ ] Estoque por unidade
 - [ ] Pedidos (multicanal)
@@ -104,6 +104,8 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | Classe | O que valida |
 |---|---|
 | `RaizesDoNordesteApplicationTests` | A aplicação sobe com o banco real |
+| `AuthControllerTest` | Login válido, senha errada e e-mail inexistente (401 com a mesma mensagem), campo ausente (422), JSON malformado (400) e formato padrão de erro |
+| `UsuarioControllerTest` | Cadastro com consentimento (201, senha só como hash BCrypt), e-mail duplicado (409), formato inválido (422), minimização LGPD, acesso sem token e com token inválido (401), `/usuarios/me` sem expor a senha e rota inexistente (404) |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Banco de dados e migrations
@@ -200,17 +202,70 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | Pedidos / Pagamentos | `pedido`, `item_pedido`, `pedido_status_historico`, `pagamento` |
 | Auditoria | `auditoria_log` |
 
+## Endpoints
+
+| Método | Rota | Acesso | Descrição |
+|---|---|---|---|
+| POST | `/auth/login` | Público | Autentica e retorna o token JWT |
+| POST | `/usuarios` | Público | Cadastra um cliente (com consentimento opcional de fidelidade) |
+| GET | `/usuarios/me` | Autenticado | Dados do usuário logado |
+
+A documentação completa, com exemplos de request/response e códigos de status, está no Swagger.
+
+### Como obter e usar o token
+
+```bash
+curl -X POST http://localhost:8080/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email": "maria@cliente.example", "senha": "Senha@123"}'
+```
+
+Resposta:
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiJ9...",
+  "tokenType": "Bearer",
+  "expiresIn": 3600,
+  "usuario": { "id": 6, "nome": "Maria Cliente", "perfil": "CLIENTE" }
+}
+```
+
+Envie o token nas rotas protegidas:
+```bash
+curl http://localhost:8080/usuarios/me -H "Authorization: Bearer <accessToken>"
+```
+
+No Swagger, clique em **Authorize** e cole o `accessToken`.
+
+O token contém apenas o id do usuário, o perfil e a unidade (para funcionários). Nome, e-mail e outros dados pessoais não são incluídos (minimização, LGPD).
+
 ## Padrão de erro
 
-*(Em implementação.)* Todas as falhas da API vão retornar o mesmo formato JSON:
+Todas as falhas da API retornam o mesmo formato JSON:
 
 ```json
 {
-  "error": "ESTOQUE_INSUFICIENTE",
-  "message": "Não há quantidade suficiente para um ou mais itens.",
-  "details": [{ "field": "itens[0].quantidade", "issue": "Disponível: 1" }],
-  "timestamp": "2026-02-05T12:00:00Z",
-  "path": "/pedidos",
-  "requestId": "3f1c2a9e-..."
+  "error": "VALIDACAO",
+  "message": "Um ou mais campos são inválidos.",
+  "details": [{ "field": "email", "issue": "E-mail inválido" }],
+  "timestamp": "2026-12-05T12:00:00Z",
+  "path": "/usuarios",
+  "requestId": "3f1c2a9e-5b7d-4c1e-9a2b-8d6f0e4c7a11"
 }
 ```
+
+O `requestId` também é devolvido no header `X-Request-Id` e aparece nos logs da aplicação, o que permite rastrear uma falha de ponta a ponta. O cliente pode enviar o próprio `X-Request-Id`.
+
+| HTTP | `error` | Quando ocorre |
+|---|---|---|
+| 400 | `REQUISICAO_INVALIDA` | JSON malformado ou corpo ausente |
+| 400 | `PARAMETRO_INVALIDO` / `PARAMETRO_AUSENTE` | Parâmetro de rota, query ou header inválido ou ausente |
+| 401 | `NAO_AUTENTICADO` | Requisição sem token |
+| 401 | `TOKEN_INVALIDO` | Token inválido ou expirado |
+| 401 | `CREDENCIAIS_INVALIDAS` | E-mail ou senha incorretos no login |
+| 403 | `ACESSO_NEGADO` | Perfil sem permissão para a operação |
+| 404 | `RECURSO_NAO_ENCONTRADO` | Recurso ou rota inexistente |
+| 405 | `METODO_NAO_SUPORTADO` | Método HTTP não aceito na rota |
+| 409 | `EMAIL_JA_CADASTRADO` e demais regras de negócio | Conflito com uma regra de negócio |
+| 422 | `VALIDACAO` | Campo obrigatório ausente, formato inválido ou valor de enum inexistente (`details` indica o campo) |
+| 500 | `ERRO_INTERNO` | Falha inesperada (detalhes apenas no log, nunca na resposta) |
