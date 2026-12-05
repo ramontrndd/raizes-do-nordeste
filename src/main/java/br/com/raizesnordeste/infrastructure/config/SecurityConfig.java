@@ -1,9 +1,12 @@
 package br.com.raizesnordeste.infrastructure.config;
 
+import br.com.raizesnordeste.infrastructure.security.RespostaErroSeguranca;
+import br.com.raizesnordeste.infrastructure.security.UsuarioAutenticado;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
@@ -31,18 +34,25 @@ public class SecurityConfig {
             "/v3/api-docs/**",
             "/swagger-ui/**",
             "/swagger-ui.html",
-            "/actuator/health/**"
+            "/actuator/health/**",
+            "/error"
     };
 
     @Bean
-    SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    SecurityFilterChain securityFilterChain(HttpSecurity http, RespostaErroSeguranca respostaErro) throws Exception {
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(ROTAS_PUBLICAS).permitAll()
+                        .requestMatchers(HttpMethod.POST, "/usuarios").permitAll()
                         .anyRequest().authenticated())
+                .exceptionHandling(e -> e
+                        .authenticationEntryPoint(respostaErro)
+                        .accessDeniedHandler(respostaErro))
                 .oauth2ResourceServer(oauth -> oauth
+                        .authenticationEntryPoint(respostaErro)
+                        .accessDeniedHandler(respostaErro)
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
         return http.build();
     }
@@ -68,14 +78,11 @@ public class SecurityConfig {
                 .build();
     }
 
-    /**
-     * Lê o perfil do usuário da claim "perfil" do token e o expõe como ROLE_<PERFIL>,
-     * permitindo usar @PreAuthorize("hasRole('GERENTE')").
-     */
+    // Claim "perfil" vira ROLE_<PERFIL>, usada em @PreAuthorize("hasRole('GERENTE')")
     @Bean
     JwtAuthenticationConverter jwtAuthenticationConverter() {
         JwtGrantedAuthoritiesConverter authorities = new JwtGrantedAuthoritiesConverter();
-        authorities.setAuthoritiesClaimName("perfil");
+        authorities.setAuthoritiesClaimName(UsuarioAutenticado.CLAIM_PERFIL);
         authorities.setAuthorityPrefix("ROLE_");
 
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
