@@ -61,3 +61,8 @@ management:
     health:
       probes:
         enabled: true
+
+logging:
+  pattern:
+    # requestId em todas as linhas de log (correlação com a resposta de erro e a auditoria)
+    level: "%5p [requestId=%X{requestId:-}]"
