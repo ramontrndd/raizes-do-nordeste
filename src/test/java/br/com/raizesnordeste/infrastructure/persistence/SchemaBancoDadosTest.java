@@ -17,10 +17,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * Garante que as migrations do Liquibase criam o schema descrito no DER
- * e que as restrições de integridade são aplicadas pelo próprio banco.
- */
+/** Valida o schema criado pelas migrations e as restrições aplicadas pelo banco. */
 @SpringBootTest
 @Import(TestcontainersConfiguration.class)
 @Testcontainers(disabledWithoutDocker = true)
