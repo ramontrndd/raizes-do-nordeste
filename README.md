@@ -23,7 +23,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Migrations do banco e dados iniciais (seed)
 - [x] Padrão de erro da API
 - [x] Autenticação e cadastro de usuários
-- [ ] Unidades, produtos e cardápio por unidade
+- [x] Unidades, produtos e cardápio por unidade
 - [ ] Estoque por unidade
 - [ ] Pedidos (multicanal)
 - [ ] Pagamento (mock) e atualização de status
@@ -106,6 +106,8 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `RaizesDoNordesteApplicationTests` | A aplicação sobe com o banco real |
 | `AuthControllerTest` | Login válido, senha errada e e-mail inexistente (401 com a mesma mensagem), campo ausente (422), JSON malformado (400) e formato padrão de erro |
 | `UsuarioControllerTest` | Cadastro com consentimento (201, senha só como hash BCrypt), e-mail duplicado (409), formato inválido (422), minimização LGPD, acesso sem token e com token inválido (401), `/usuarios/me` sem expor a senha e rota inexistente (404) |
+| `UnidadeProdutoControllerTest` | Listagens públicas paginadas, `limit` acima de 100 (422), filtro por categoria, produto inexistente (404), cadastro por ADMIN (201), nome duplicado (409), GERENTE sem permissão (403), sem token (401), período sazonal e horário inválidos (422), região inexistente (422) e desativação de unidade |
+| `CardapioControllerTest` | Cardápio com e sem produto sazonal conforme a data, item esgotado como indisponível, unidade inexistente (404), GERENTE incluindo item na própria unidade (201, estoque criado zerado), GERENTE de outra unidade e ATENDENTE (403), produto de cozinha completa em unidade reduzida (409), item repetido (409), preço zero (422), alteração de preço e retirada do item |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Banco de dados e migrations
@@ -209,8 +211,33 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | POST | `/auth/login` | Público | Autentica e retorna o token JWT |
 | POST | `/usuarios` | Público | Cadastra um cliente (com consentimento opcional de fidelidade) |
 | GET | `/usuarios/me` | Autenticado | Dados do usuário logado |
+| GET | `/unidades?page=&limit=` | Público | Unidades ativas (paginado) |
+| GET | `/unidades/{id}` | Público | Detalhe da unidade |
+| POST / PUT / DELETE | `/unidades`, `/unidades/{id}` | ADMIN | Cadastra, atualiza e desativa unidades |
+| GET | `/produtos?categoria=&page=&limit=` | Público | Catálogo da rede (paginado) |
+| GET | `/produtos/{id}` | Público | Detalhe do produto |
+| POST / PUT / DELETE | `/produtos`, `/produtos/{id}` | ADMIN | Cadastra, atualiza e desativa produtos |
+| GET | `/unidades/{id}/cardapio?data=` | Público | Cardápio vendável da unidade na data (padrão: hoje) |
+| POST | `/unidades/{id}/cardapio` | ADMIN ou GERENTE da unidade | Inclui produto com preço local |
+| PUT / DELETE | `/unidades/{id}/cardapio/{produtoId}` | ADMIN ou GERENTE da unidade | Altera preço/ativo ou retira o item |
 
 A documentação completa, com exemplos de request/response e códigos de status, está no Swagger.
+
+### Regras do catálogo e do cardápio
+
+- O produto pertence ao catálogo padronizado da rede. O preço é definido por unidade no cardápio.
+- O cardápio só mostra itens ativos, dentro do período sazonal (ex.: Canjica Junina de 01/06 a 31/07) e compatíveis com a cozinha da unidade. Produto que exige cozinha completa não pode ser incluído em unidade de cozinha reduzida (409 `PRODUTO_INCOMPATIVEL_COM_UNIDADE`).
+- O campo `disponivel` indica se há saldo no estoque da unidade.
+- O GERENTE só gerencia o cardápio da própria unidade (claim `unidadeId` do token). Em outra unidade recebe 403.
+- Exclusões são lógicas (`ativa`/`ativo = false`), preservando o histórico de pedidos.
+
+### Paginação
+
+As listagens aceitam `?page=` (a partir de 1, padrão 1) e `?limit=` (1 a 100, padrão 20). Valores fora do intervalo retornam 422.
+
+```json
+{ "itens": [ ... ], "page": 1, "limit": 20, "totalItens": 10, "totalPaginas": 1 }
+```
 
 ### Como obter e usar o token
 
@@ -263,9 +290,9 @@ O `requestId` também é devolvido no header `X-Request-Id` e aparece nos logs d
 | 401 | `NAO_AUTENTICADO` | Requisição sem token |
 | 401 | `TOKEN_INVALIDO` | Token inválido ou expirado |
 | 401 | `CREDENCIAIS_INVALIDAS` | E-mail ou senha incorretos no login |
-| 403 | `ACESSO_NEGADO` | Perfil sem permissão para a operação |
+| 403 | `ACESSO_NEGADO` | Perfil sem permissão para a operação ou gerente atuando em outra unidade |
 | 404 | `RECURSO_NAO_ENCONTRADO` | Recurso ou rota inexistente |
 | 405 | `METODO_NAO_SUPORTADO` | Método HTTP não aceito na rota |
-| 409 | `EMAIL_JA_CADASTRADO` e demais regras de negócio | Conflito com uma regra de negócio |
+| 409 | `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
 | 422 | `VALIDACAO` | Campo obrigatório ausente, formato inválido ou valor de enum inexistente (`details` indica o campo) |
 | 500 | `ERRO_INTERNO` | Falha inesperada (detalhes apenas no log, nunca na resposta) |
