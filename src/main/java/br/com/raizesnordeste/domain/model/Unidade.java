@@ -1,5 +1,6 @@
 package br.com.raizesnordeste.domain.model;
 
+import br.com.raizesnordeste.domain.exception.ValidacaoException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -57,6 +58,36 @@ public class Unidade {
 
     @Column(name = "criado_em", nullable = false, updatable = false)
     private OffsetDateTime criadoEm;
+
+    public static Unidade criar(String nome, String cidade, String uf, Regiao regiao, TipoCozinha tipoCozinha,
+                                LocalTime abertura, LocalTime fechamento) {
+        Unidade u = new Unidade();
+        u.atualizar(nome, cidade, uf, regiao, tipoCozinha, abertura, fechamento);
+        return u;
+    }
+
+    public void atualizar(String nome, String cidade, String uf, Regiao regiao, TipoCozinha tipoCozinha,
+                          LocalTime abertura, LocalTime fechamento) {
+        if (!abertura.isBefore(fechamento)) {
+            throw new ValidacaoException("horarioFechamento", "Horário de fechamento deve ser posterior ao de abertura.");
+        }
+        this.nome = nome.trim();
+        this.cidade = cidade.trim();
+        this.uf = uf.toUpperCase();
+        this.regiao = regiao;
+        this.tipoCozinha = tipoCozinha;
+        this.horarioAbertura = abertura;
+        this.horarioFechamento = fechamento;
+    }
+
+    public void desativar() {
+        this.ativa = false;
+    }
+
+    /** Unidade de cozinha reduzida não oferece produtos que exigem cozinha completa. */
+    public boolean podeOferecer(Produto produto) {
+        return !(produto.isExigeCozinhaCompleta() && tipoCozinha == TipoCozinha.REDUZIDA);
+    }
 
     @PrePersist
     void aoCriar() {
