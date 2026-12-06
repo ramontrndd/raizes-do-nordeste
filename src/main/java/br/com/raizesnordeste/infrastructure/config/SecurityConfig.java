@@ -46,6 +46,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(ROTAS_PUBLICAS).permitAll()
                         .requestMatchers(HttpMethod.POST, "/usuarios").permitAll()
+                        // Catálogo e cardápio são consultados por qualquer canal, inclusive sem login (totem, web)
+                        .requestMatchers(HttpMethod.GET, "/unidades/**", "/produtos/**").permitAll()
                         .anyRequest().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(respostaErro)
