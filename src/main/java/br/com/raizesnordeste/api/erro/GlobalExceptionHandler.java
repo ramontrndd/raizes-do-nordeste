@@ -2,6 +2,7 @@ package br.com.raizesnordeste.api.erro;
 
 import br.com.raizesnordeste.api.erro.ErroResponse.DetalheErro;
 import br.com.raizesnordeste.application.auth.CredenciaisInvalidasException;
+import br.com.raizesnordeste.domain.exception.AcessoNegadoException;
 import br.com.raizesnordeste.domain.exception.RecursoNaoEncontradoException;
 import br.com.raizesnordeste.domain.exception.RegraNegocioException;
 import br.com.raizesnordeste.domain.exception.ValidacaoException;
@@ -105,6 +106,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ErroResponse> acessoNegado(AccessDeniedException ex, HttpServletRequest req) {
         return responder(HttpStatus.FORBIDDEN, "ACESSO_NEGADO", "Seu perfil não tem permissão para esta operação.", null, req);
+    }
+
+    @ExceptionHandler(AcessoNegadoException.class)
+    ResponseEntity<ErroResponse> acessoNegadoNegocio(AcessoNegadoException ex, HttpServletRequest req) {
+        return responder(HttpStatus.FORBIDDEN, "ACESSO_NEGADO", ex.getMessage(), null, req);
     }
 
     @ExceptionHandler(RecursoNaoEncontradoException.class)
