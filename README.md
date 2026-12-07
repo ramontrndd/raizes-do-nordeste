@@ -27,7 +27,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Estoque por unidade
 - [x] Pedidos (multicanal)
 - [x] Pagamento (mock) e atualização de status
-- [ ] Fidelidade e consentimento (LGPD)
+- [x] Fidelidade e consentimento (LGPD)
 - [ ] Auditoria
 - [ ] Coleção Postman e plano de testes
 
@@ -115,6 +115,8 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `PedidoControllerTest` | Criação pelo APP (201, total no servidor, baixa de estoque, auditoria), `canalPedido` ausente ou inválido (422), itens inválidos (422), estoque insuficiente (409), produto fora da época (409) e inexistente (404), cliente no BALCAO (422), atendente no balcão (201), atendente de outra unidade e cozinha (403), sem token (401), filtro por canal e escopo por perfil, pedido de outro cliente (404), cancelamento com estorno e auditoria, cancelamento repetido (409) e sem motivo (422) |
 | `PagamentoTest` | Unitário de domínio: tentativa nasce pendente com o valor do pedido, ERRO permite nova tentativa, resultado definitivo não muda e só aprovado é estornado |
 | `FluxoPedidoPagamentoTest` | Fluxo A completo: pagamento aprovado (pedido PAGO, auditoria), idempotência (200 com `Idempotent-Replayed`), pedido já pago (409), recusado e nova tentativa, timeout do gateway (503 e repetição com a mesma chave), chave ausente (400) ou de outro pedido (409), pedido de outro cliente (404), status pela cozinha e entrega pelo atendente, transições e perfis inválidos (409/422/403), cancelamento de pedido pago com estorno e pedido em preparo (409) |
+| `ProgramaFidelidadeTest` | Unitário de domínio: 1 ponto por real, 100 pontos = R$ 5,00, múltiplos de 100 e limite de 50% |
+| `FidelidadeLgpdTest` | Crédito de pontos com consentimento e ausência sem ele, resgate com desconto e estorno no cancelamento, resgates inválidos (409/422), revogação do consentimento (apaga data de nascimento e para o acúmulo), exclusão da própria conta (anonimização, token invalidado, pedidos preservados), consulta de dados pessoais auditada e anonimização pelo ADMIN |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Banco de dados e migrations
@@ -218,6 +220,12 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | POST | `/auth/login` | Público | Autentica e retorna o token JWT |
 | POST | `/usuarios` | Público | Cadastra um cliente (com consentimento opcional de fidelidade) |
 | GET | `/usuarios/me` | Autenticado | Dados do usuário logado |
+| GET / POST | `/usuarios/me/consentimentos` | Autenticado | Histórico e nova decisão (conceder ou revogar) |
+| DELETE | `/usuarios/me` | CLIENTE | Exclui a própria conta (anonimização) |
+| GET | `/usuarios/{id}` | ADMIN | Consulta dados pessoais (auditada) |
+| POST | `/usuarios/{id}/anonimizacao` | ADMIN | Anonimiza um cliente a pedido do titular |
+| GET | `/fidelidade/saldo` | CLIENTE | Saldo de pontos e valor disponível |
+| GET | `/fidelidade/extrato?page=&limit=` | CLIENTE | Créditos, resgates e estornos |
 | GET | `/unidades?page=&limit=` | Público | Unidades ativas (paginado) |
 | GET | `/unidades/{id}` | Público | Detalhe da unidade |
 | POST / PUT / DELETE | `/unidades`, `/unidades/{id}` | ADMIN | Cadastra, atualiza e desativa unidades |
@@ -303,6 +311,28 @@ Após o pagamento, o status avança por `PATCH /pedidos/{id}/status`:
 
 `PAGO` só é definido pela confirmação do pagamento (o histórico registra a mudança sem usuário, como ação do sistema) e `CANCELADO` só pelo endpoint de cancelamento (422 se enviado aqui). Cancelar um pedido `PAGO` estorna o pagamento no gateway; se o estorno falhar, o cancelamento inteiro é desfeito. Pagamentos, estornos e mudanças de status são registrados na auditoria.
 
+### Fidelidade
+
+- 1 ponto por real efetivamente pago (centavos desprezados), creditado quando o pagamento é aprovado.
+- Resgate na criação do pedido com `"pontosResgatar"`: múltiplos de 100, cada 100 pontos valem R$ 5,00 e o desconto não passa de 50% do pedido (422). Saldo insuficiente retorna 409 `PONTOS_INSUFICIENTES`.
+- Só participa quem tem consentimento `FIDELIDADE` vigente (409 `CONSENTIMENTO_FIDELIDADE_AUSENTE`). Sem ele, nenhum ponto é gerado.
+- O saldo é a soma do extrato (`fidelidade_movimento`). O cancelamento lança um `ESTORNO` que devolve os pontos resgatados e retira os creditados naquele pedido.
+
+### LGPD
+
+| Dado | Finalidade | Base legal | Observação |
+|---|---|---|---|
+| Nome, e-mail, senha (hash BCrypt) | Conta e autenticação | Execução de contrato (art. 7º, V) | A senha nunca é armazenada nem devolvida |
+| Telefone | Contato sobre o pedido | Execução de contrato | Opcional |
+| Data de nascimento | Segmentação do programa de fidelidade | Consentimento (art. 7º, I) | Só aceita com consentimento; apagada na revogação |
+| Pedidos e pagamentos | Venda e obrigações fiscais | Obrigação legal (art. 7º, II) | Mantidos após a anonimização, sem identificação |
+| IP e `requestId` na auditoria | Segurança e rastreabilidade | Legítimo interesse (art. 7º, IX) | Auditoria somente inserção |
+
+- **Consentimento:** cada concessão ou revogação é um novo registro com data, versão do termo e IP (`consentimento`), consultável em `/usuarios/me/consentimentos`.
+- **Minimização:** o token JWT não carrega dados pessoais; os logs registram apenas IDs.
+- **Eliminação:** `DELETE /usuarios/me` (ou `POST /usuarios/{id}/anonimizacao` pelo ADMIN) substitui nome, e-mail, telefone e data de nascimento, revoga os consentimentos e invalida imediatamente os tokens já emitidos.
+- **Acesso a dados pessoais:** a consulta de um usuário pelo ADMIN grava `DADOS_PESSOAIS_CONSULTADOS` na auditoria.
+
 ### Paginação
 
 As listagens aceitam `?page=` (a partir de 1, padrão 1) e `?limit=` (1 a 100, padrão 20). Valores fora do intervalo retornam 422.
@@ -360,12 +390,12 @@ O `requestId` também é devolvido no header `X-Request-Id` e aparece nos logs d
 | 400 | `REQUISICAO_INVALIDA` | JSON malformado ou corpo ausente |
 | 400 | `PARAMETRO_INVALIDO` / `PARAMETRO_AUSENTE` | Parâmetro de rota, query ou header inválido ou ausente |
 | 401 | `NAO_AUTENTICADO` | Requisição sem token |
-| 401 | `TOKEN_INVALIDO` | Token inválido ou expirado |
+| 401 | `TOKEN_INVALIDO` | Token inválido, expirado ou de usuário anonimizado/inativo |
 | 401 | `CREDENCIAIS_INVALIDAS` | E-mail ou senha incorretos no login |
 | 403 | `ACESSO_NEGADO` | Perfil sem permissão para a operação ou gerente atuando em outra unidade |
 | 404 | `RECURSO_NAO_ENCONTRADO` | Recurso ou rota inexistente |
 | 405 | `METODO_NAO_SUPORTADO` | Método HTTP não aceito na rota |
-| 409 | `ESTOQUE_INSUFICIENTE`, `PEDIDO_NAO_AGUARDA_PAGAMENTO`, `IDEMPOTENCY_KEY_REUTILIZADA`, `PRODUTO_INDISPONIVEL_NA_UNIDADE`, `UNIDADE_FECHADA`, `TRANSICAO_STATUS_INVALIDA`, `CANCELAMENTO_NAO_PERMITIDO`, `CONFLITO_CONCORRENCIA`, `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
+| 409 | `ESTOQUE_INSUFICIENTE`, `PONTOS_INSUFICIENTES`, `CONSENTIMENTO_FIDELIDADE_AUSENTE`, `USUARIO_JA_ANONIMIZADO`, `PEDIDO_NAO_AGUARDA_PAGAMENTO`, `IDEMPOTENCY_KEY_REUTILIZADA`, `PRODUTO_INDISPONIVEL_NA_UNIDADE`, `UNIDADE_FECHADA`, `TRANSICAO_STATUS_INVALIDA`, `CANCELAMENTO_NAO_PERMITIDO`, `CONFLITO_CONCORRENCIA`, `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
 | 503 | `GATEWAY_INDISPONIVEL` | Gateway de pagamento não respondeu no tempo limite |
 | 422 | `VALIDACAO` | Campo obrigatório ausente, formato inválido ou valor de enum inexistente (`details` indica o campo) |
 | 500 | `ERRO_INTERNO` | Falha inesperada (detalhes apenas no log, nunca na resposta) |
