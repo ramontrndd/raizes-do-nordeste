@@ -1,0 +1,44 @@
+@startuml estados-pedido
+' Estados do pedido (StatusPedido.proximos) e da tentativa de pagamento (StatusPagamento)
+!theme plain
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 11
+skinparam shadowing false
+skinparam state {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+}
+
+title Diagrama de estados — Pedido e Pagamento
+
+state "Pedido" as P #FBF7F0 {
+  [*] --> AGUARDANDO_PAGAMENTO : POST /pedidos\n(estoque baixado)
+  AGUARDANDO_PAGAMENTO --> PAGO : pagamento aprovado\n(sistema; credita pontos)
+  AGUARDANDO_PAGAMENTO --> AGUARDANDO_PAGAMENTO : pagamento recusado\nou timeout
+  PAGO --> EM_PREPARO : cozinha
+  EM_PREPARO --> PRONTO : cozinha
+  PRONTO --> ENTREGUE : atendente
+  AGUARDANDO_PAGAMENTO --> CANCELADO : cliente, atendente\nou gerente
+  PAGO --> CANCELADO : atendente ou gerente\n(estorna pagamento)
+  ENTREGUE --> [*]
+  CANCELADO --> [*]
+  CANCELADO : estoque devolvido\npontos estornados
+}
+
+state "Pagamento (tentativa)" as G #F3F7FB {
+  [*] --> PENDENTE : solicitação com\nIdempotency-Key
+  PENDENTE --> APROVADO : gateway aprova
+  PENDENTE --> RECUSADO : gateway recusa
+  PENDENTE --> ERRO : timeout / falha
+  ERRO --> APROVADO : nova chamada\ncom a mesma chave
+  ERRO --> RECUSADO : nova chamada\ncom a mesma chave
+  APROVADO --> ESTORNADO : pedido PAGO cancelado
+  RECUSADO --> [*]
+  ESTORNADO --> [*]
+}
+
+note bottom of P
+  Qualquer outra transição retorna 409 TRANSICAO_STATUS_INVALIDA.
+  Cada mudança gera um registro em pedido_status_historico e em auditoria_log.
+end note
+@enduml

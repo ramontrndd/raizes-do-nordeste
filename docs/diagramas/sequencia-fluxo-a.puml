@@ -1,0 +1,96 @@
+@startuml sequencia-fluxo-a
+' Fluxo A: criar pedido, solicitar pagamento (mock) e atualizar status
+!theme plain
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 11
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+skinparam responseMessageBelowArrow true
+skinparam sequence {
+  ParticipantBackgroundColor #F2E6D0
+  ParticipantBorderColor #555555
+  LifeLineBorderColor #999999
+  GroupBackgroundColor #FBF7F0
+}
+
+title Sequência — Fluxo A: Pedido → Pagamento (mock) → Status
+
+actor "Cliente (App)" as C
+actor "Cozinha / Atendente" as F
+participant "PedidoController\nPagamentoController" as API
+participant "PedidoService" as PS
+participant "PagamentoService" as PG
+participant "FidelidadeService" as FS
+participant "AuditoriaService" as AU
+participant "GatewayPagamento\n(mock)" as GW <<externo>>
+database "PostgreSQL" as DB
+
+== 1. Realizar pedido ==
+C -> API : POST /pedidos (Bearer JWT)\n{unidadeId, canalPedido, formaPagamento, itens}
+API -> API : Bean Validation\n(canalPedido obrigatório → 422)
+API -> PS : criar(dados, solicitante)
+activate PS
+PS -> DB : unidade ativa e aberta?
+PS -> DB : item no cardápio, ativo e na época?
+PS -> PS : Pedido.abrir() e adicionarItem()\n(preços do cardápio, total no servidor)
+PS -> DB : INSERT pedido, itens, histórico
+loop cada item (ordenado por produto)
+  PS -> DB : SELECT estoque FOR UPDATE
+  alt saldo suficiente
+    PS -> DB : UPDATE estoque, INSERT movimentação VENDA
+  else saldo insuficiente
+    PS --> API : ESTOQUE_INSUFICIENTE\n(rollback de toda a transação)
+    API --> C : 409 + erro padrão
+  end
+end
+PS -> AU : registrar(PEDIDO_CRIADO)
+AU -> DB : INSERT auditoria_log
+PS --> API : pedido
+deactivate PS
+API --> C : 201 {id, status: AGUARDANDO_PAGAMENTO, total}
+
+== 2. Solicitar pagamento ==
+C -> API : POST /pedidos/{id}/pagamentos\nIdempotency-Key: <uuid>
+API -> PG : pagar(pedidoId, chave, solicitante)
+activate PG
+PG -> DB : SELECT pedido FOR UPDATE
+PG -> DB : pagamento com esta chave?
+alt chave já concluída (APROVADO/RECUSADO)
+  PG --> API : resultado original
+  API --> C : 200 + Idempotent-Replayed: true
+else nova tentativa
+  PG -> DB : INSERT pagamento PENDENTE
+  PG -> GW : autorizar(valor, forma, chave)\n(limite: timeout)
+  alt aprovado
+    GW --> PG : aprovado, transacaoId
+    PG -> PG : pagamento.aprovar()\npedido.mudarStatus(PAGO)
+    PG -> FS : creditarCompra(pedido)\n(só com consentimento)
+    FS -> DB : INSERT fidelidade_movimento CREDITO
+    PG -> AU : registrar(PAGAMENTO_APROVADO)
+    API --> C : 201 {status: APROVADO, statusPedido: PAGO}
+  else recusado
+    GW --> PG : recusado, mensagem
+    PG -> PG : pagamento.recusar()\n(pedido segue AGUARDANDO_PAGAMENTO)
+    PG -> AU : registrar(PAGAMENTO_RECUSADO)
+    API --> C : 201 {status: RECUSADO}
+  else sem resposta no tempo limite
+    PG -> PG : pagamento.falhar()
+    PG -> AU : registrar(PAGAMENTO_ERRO)
+    API --> C : 503 GATEWAY_INDISPONIVEL\n(reenviar com a mesma chave)
+  end
+end
+deactivate PG
+
+== 3. Atualizar status ==
+F -> API : PATCH /pedidos/{id}/status {EM_PREPARO}
+API -> PS : alterarStatus(id, EM_PREPARO, solicitante)
+activate PS
+PS -> PS : perfil pode aplicar o status?\n(senão 403)
+PS -> PS : pedido.mudarStatus()\n(transição inválida → 409)
+PS -> DB : UPDATE pedido, INSERT histórico
+PS -> AU : registrar(PEDIDO_STATUS_ALTERADO)
+PS --> API : pedido com histórico
+deactivate PS
+API --> F : 200 {status: EM_PREPARO}
+note over F, API : Repete para PRONTO (cozinha) e ENTREGUE (atendente)
+@enduml

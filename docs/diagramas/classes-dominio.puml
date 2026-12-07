@@ -1,0 +1,197 @@
+@startuml classes-dominio
+' Diagrama de classes do domínio (pacote br.com.raizesnordeste.domain) e porta de pagamento
+!theme plain
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 11
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam classAttributeIconSize 0
+skinparam nodesep 40
+skinparam ranksep 50
+skinparam class {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+  HeaderBackgroundColor #F2E6D0
+}
+
+title Diagrama de classes — domínio
+
+package "Rede / Unidades" #FBF7F0 {
+  class Unidade {
+    - nome : String
+    - uf : String
+    - regiao : Regiao
+    - tipoCozinha : TipoCozinha
+    - horarioAbertura : LocalTime
+    - horarioFechamento : LocalTime
+    - ativa : boolean
+    + podeOferecer(p : Produto) : boolean
+    + estaAbertaEm(h : LocalTime) : boolean
+  }
+  class Produto {
+    - nome : String
+    - categoria : CategoriaProduto
+    - exigeCozinhaCompleta : boolean
+    - disponivelDe : LocalDate
+    - disponivelAte : LocalDate
+    - ativo : boolean
+    + disponivelEm(d : LocalDate) : boolean
+  }
+  class CardapioUnidade {
+    - preco : BigDecimal
+    - ativo : boolean
+    + {static} incluir(u, p, preco)
+  }
+  class Estoque {
+    - quantidade : int
+    - versao : long
+    + registrarEntrada(qtd, usuario, motivo)
+    + registrarSaida(qtd, usuario, motivo)
+    + ajustarPara(saldo, usuario, motivo)
+    + baixarPorVenda(qtd, pedidoId)
+    + estornarVenda(qtd, pedidoId)
+  }
+  class MovimentacaoEstoque <<imutável>> {
+    - tipo : TipoMovimentacao
+    - quantidade : int
+    - pedidoId : Long
+    - motivo : String
+  }
+}
+
+package "Pedidos / Pagamentos" #F3F7FB {
+  class Pedido {
+    - clienteId : Long
+    - canalPedido : CanalPedido
+    - status : StatusPedido
+    - formaPagamento : FormaPagamento
+    - subtotal : BigDecimal
+    - desconto : BigDecimal
+    - total : BigDecimal
+    - pontosResgatados : int
+    - versao : long
+    + {static} abrir(unidade, cliente, criadoPor, canal, forma)
+    + adicionarItem(produto, qtd, preco)
+    + aplicarResgate(pontos, desconto)
+    + mudarStatus(novo, usuarioId)
+    + cancelar(motivo, usuarioId)
+  }
+  class ItemPedido {
+    - quantidade : int
+    - precoUnitario : BigDecimal
+    - subtotal : BigDecimal
+  }
+  class PedidoStatusHistorico <<imutável>> {
+    - statusAnterior : StatusPedido
+    - statusNovo : StatusPedido
+    - usuarioId : Long
+  }
+  class Pagamento {
+    - idempotencyKey : String
+    - status : StatusPagamento
+    - valor : BigDecimal
+    - transacaoExternaId : String
+    + {static} iniciar(pedido, chave)
+    + aprovar(transacao, msg, payload)
+    + recusar(transacao, msg, payload)
+    + falhar(msg)
+    + estornar(msg)
+  }
+  interface GatewayPagamento <<porta>> {
+    + autorizar(s : Solicitacao) : RespostaGateway
+    + estornar(transacaoId, valor) : RespostaGateway
+  }
+  class GatewayPagamentoMock <<infraestrutura>>
+}
+
+package "Usuários / LGPD / Fidelidade" #F4FAF1 {
+  class Usuario {
+    - nome : String
+    - email : String
+    - senhaHash : String
+    - perfil : Perfil
+    - ativo : boolean
+    - anonimizadoEm : OffsetDateTime
+    + podeAutenticar() : boolean
+    + anonimizar(hash)
+    + removerDataNascimento()
+  }
+  class Consentimento <<imutável>> {
+    - finalidade : FinalidadeConsentimento
+    - versaoTermo : String
+    - concedido : boolean
+    - ipOrigem : String
+  }
+  class FidelidadeMovimento <<imutável>> {
+    - tipo : TipoMovimentoFidelidade
+    - pontos : int
+    - pedidoId : Long
+  }
+  class ProgramaFidelidade <<regras>> {
+    + {static} pontosGanhos(valor) : int
+    + {static} descontoPara(pontos, subtotal) : BigDecimal
+  }
+  class AuditoriaLog <<imutável>> {
+    - usuarioId : Long
+    - acao : String
+    - entidade : String
+    - detalhes : JSON
+    - requestId : String
+  }
+}
+
+enum StatusPedido {
+  AGUARDANDO_PAGAMENTO
+  PAGO
+  EM_PREPARO
+  PRONTO
+  ENTREGUE
+  CANCELADO
+  + proximos() : Set<StatusPedido>
+}
+enum CanalPedido {
+  APP
+  TOTEM
+  BALCAO
+  PICKUP
+  WEB
+}
+enum StatusPagamento {
+  PENDENTE
+  APROVADO
+  RECUSADO
+  ERRO
+  ESTORNADO
+}
+enum Perfil {
+  CLIENTE
+  ATENDENTE
+  COZINHA
+  GERENTE
+  ADMIN
+}
+
+Unidade "1" -- "0..*" CardapioUnidade
+Produto "1" -- "0..*" CardapioUnidade
+Unidade "1" -- "0..*" Estoque
+Produto "1" -- "0..*" Estoque
+Estoque "1" *-- "0..*" MovimentacaoEstoque
+
+Unidade "1" -- "0..*" Pedido
+Pedido "1" *-- "1..*" ItemPedido
+ItemPedido "0..*" --> "1" Produto
+Pedido "1" *-- "1..*" PedidoStatusHistorico
+Pedido "1" -- "0..*" Pagamento
+Pedido ..> StatusPedido
+Pedido ..> CanalPedido
+Pagamento ..> StatusPagamento
+GatewayPagamentoMock ..|> GatewayPagamento
+Pagamento ..> GatewayPagamento : solicitado via\nPagamentoService
+
+Usuario "1" *-- "0..*" Consentimento
+Usuario "0..1" -- "0..*" Pedido : cliente
+Usuario "0..*" --> "0..1" Unidade : lotação
+Usuario ..> Perfil
+Usuario "1" -- "0..*" FidelidadeMovimento
+FidelidadeMovimento ..> ProgramaFidelidade
+@enduml
