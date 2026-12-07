@@ -26,7 +26,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Unidades, produtos e cardápio por unidade
 - [x] Estoque por unidade
 - [x] Pedidos (multicanal)
-- [ ] Pagamento (mock) e atualização de status
+- [x] Pagamento (mock) e atualização de status
 - [ ] Fidelidade e consentimento (LGPD)
 - [ ] Auditoria
 - [ ] Coleção Postman e plano de testes
@@ -73,6 +73,7 @@ cp .env.example .env
 | `SERVER_PORT` | `8080` | Porta da API |
 | `JWT_SECRET` | *(valor de desenvolvimento)* | Segredo HMAC do JWT, **mínimo 32 caracteres** |
 | `JWT_EXPIRATION_SECONDS` | `3600` | Validade do token |
+| `PAGAMENTO_TIMEOUT_MS` | `2000` | Tempo máximo de espera pelo gateway de pagamento |
 | `LIQUIBASE_CONTEXTS` | `seed` | `seed` carrega os dados iniciais de demonstração |
 
 ### 3. Subir o banco de dados
@@ -112,6 +113,8 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `EstoqueControllerTest` | Saldo da unidade para gerente e cozinha (200), cliente e funcionário de outra unidade (403), sem token (401), entrada com movimentação e auditoria (201, com `requestId`), saída sem saldo (409 sem auditoria), ajuste, tipo `VENDA` manual (422), campos inválidos (422), produto fora da unidade (404), atendente (403) e histórico filtrado |
 | `PedidoTest` | Unitário de domínio: pedido nasce aguardando pagamento, total calculado pelos itens, produto repetido somado, fluxo completo de status, transições inválidas, cancelamento e horário de funcionamento |
 | `PedidoControllerTest` | Criação pelo APP (201, total no servidor, baixa de estoque, auditoria), `canalPedido` ausente ou inválido (422), itens inválidos (422), estoque insuficiente (409), produto fora da época (409) e inexistente (404), cliente no BALCAO (422), atendente no balcão (201), atendente de outra unidade e cozinha (403), sem token (401), filtro por canal e escopo por perfil, pedido de outro cliente (404), cancelamento com estorno e auditoria, cancelamento repetido (409) e sem motivo (422) |
+| `PagamentoTest` | Unitário de domínio: tentativa nasce pendente com o valor do pedido, ERRO permite nova tentativa, resultado definitivo não muda e só aprovado é estornado |
+| `FluxoPedidoPagamentoTest` | Fluxo A completo: pagamento aprovado (pedido PAGO, auditoria), idempotência (200 com `Idempotent-Replayed`), pedido já pago (409), recusado e nova tentativa, timeout do gateway (503 e repetição com a mesma chave), chave ausente (400) ou de outro pedido (409), pedido de outro cliente (404), status pela cozinha e entrega pelo atendente, transições e perfis inválidos (409/422/403), cancelamento de pedido pago com estorno e pedido em preparo (409) |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Banco de dados e migrations
@@ -230,7 +233,10 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | POST | `/pedidos` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Cria pedido em qualquer canal (`canalPedido` obrigatório) |
 | GET | `/pedidos?canalPedido=&status=&unidadeId=&page=&limit=` | Autenticado | Lista pedidos conforme o perfil |
 | GET | `/pedidos/{id}` | Autenticado | Detalhe com itens e linha do tempo de status |
-| POST | `/pedidos/{id}/cancelar` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Cancela e devolve os itens ao estoque |
+| POST | `/pedidos/{id}/cancelar` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Cancela, devolve os itens ao estoque e estorna o pagamento aprovado |
+| PATCH | `/pedidos/{id}/status` | COZINHA, ATENDENTE, GERENTE, ADMIN | Avança para `EM_PREPARO`, `PRONTO` ou `ENTREGUE` |
+| POST | `/pedidos/{id}/pagamentos` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Solicita pagamento ao gateway mock (header `Idempotency-Key`) |
+| GET | `/pedidos/{id}/pagamentos` | Autenticado | Tentativas de pagamento do pedido |
 
 A documentação completa, com exemplos de request/response e códigos de status, está no Swagger.
 
@@ -264,6 +270,38 @@ A documentação completa, com exemplos de request/response e códigos de status
   - **ADMIN:** acessa todas as unidades.
 - Status: `AGUARDANDO_PAGAMENTO → PAGO → EM_PREPARO → PRONTO → ENTREGUE`, com `CANCELADO` permitido antes do preparo. Cada mudança fica em `pedido_status_historico`; transição fora do fluxo retorna 409 `TRANSICAO_STATUS_INVALIDA`.
 - O cancelamento devolve os itens ao estoque (`ESTORNO_VENDA`). Criação e cancelamento são registrados na auditoria.
+
+### Pagamento (mock) e status
+
+O sistema não processa pagamentos: ele solicita a autorização a um gateway externo e registra a resposta. A interface `GatewayPagamento` isola o provedor; nesta entrega a implementação é `GatewayPagamentoMock`, determinística, que não recebe nem armazena dados de cartão.
+
+```bash
+curl -X POST http://localhost:8080/pedidos/1/pagamentos \
+  -H "Authorization: Bearer <token>" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H "Content-Type: application/json" \
+  -d '{"simulacao": "APROVAR"}'
+```
+
+| Situação | Resposta | Efeito |
+|---|---|---|
+| Aprovado (padrão ou `"simulacao": "APROVAR"`) | 201, pagamento `APROVADO` | Pedido passa a `PAGO` |
+| Recusado (`"simulacao": "RECUSAR"`) | 201, pagamento `RECUSADO` com a mensagem da operadora | Pedido continua `AGUARDANDO_PAGAMENTO`; nova tentativa com outra chave |
+| Gateway não responde (`"simulacao": "TIMEOUT"`) | 503 `GATEWAY_INDISPONIVEL` | Tentativa fica `ERRO`; reenvie com a **mesma** chave |
+| Mesma `Idempotency-Key` de tentativa concluída | 200 com header `Idempotent-Replayed: true` | Devolve o resultado original, sem nova cobrança |
+| Chave já usada em outro pedido | 409 `IDEMPOTENCY_KEY_REUTILIZADA` | — |
+| Pedido que não aguarda pagamento | 409 `PEDIDO_NAO_AGUARDA_PAGAMENTO` | — |
+
+Garantias contra cobrança duplicada: a `Idempotency-Key` é única no banco, um índice único parcial permite no máximo um pagamento `APROVADO` por pedido e o pedido fica bloqueado durante a solicitação.
+
+Após o pagamento, o status avança por `PATCH /pedidos/{id}/status`:
+
+| Novo status | Quem aplica |
+|---|---|
+| `EM_PREPARO`, `PRONTO` | COZINHA, GERENTE, ADMIN |
+| `ENTREGUE` | ATENDENTE, GERENTE, ADMIN |
+
+`PAGO` só é definido pela confirmação do pagamento (o histórico registra a mudança sem usuário, como ação do sistema) e `CANCELADO` só pelo endpoint de cancelamento (422 se enviado aqui). Cancelar um pedido `PAGO` estorna o pagamento no gateway; se o estorno falhar, o cancelamento inteiro é desfeito. Pagamentos, estornos e mudanças de status são registrados na auditoria.
 
 ### Paginação
 
@@ -327,6 +365,7 @@ O `requestId` também é devolvido no header `X-Request-Id` e aparece nos logs d
 | 403 | `ACESSO_NEGADO` | Perfil sem permissão para a operação ou gerente atuando em outra unidade |
 | 404 | `RECURSO_NAO_ENCONTRADO` | Recurso ou rota inexistente |
 | 405 | `METODO_NAO_SUPORTADO` | Método HTTP não aceito na rota |
-| 409 | `ESTOQUE_INSUFICIENTE`, `PRODUTO_INDISPONIVEL_NA_UNIDADE`, `UNIDADE_FECHADA`, `TRANSICAO_STATUS_INVALIDA`, `CANCELAMENTO_NAO_PERMITIDO`, `CONFLITO_CONCORRENCIA`, `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
+| 409 | `ESTOQUE_INSUFICIENTE`, `PEDIDO_NAO_AGUARDA_PAGAMENTO`, `IDEMPOTENCY_KEY_REUTILIZADA`, `PRODUTO_INDISPONIVEL_NA_UNIDADE`, `UNIDADE_FECHADA`, `TRANSICAO_STATUS_INVALIDA`, `CANCELAMENTO_NAO_PERMITIDO`, `CONFLITO_CONCORRENCIA`, `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
+| 503 | `GATEWAY_INDISPONIVEL` | Gateway de pagamento não respondeu no tempo limite |
 | 422 | `VALIDACAO` | Campo obrigatório ausente, formato inválido ou valor de enum inexistente (`details` indica o campo) |
 | 500 | `ERRO_INTERNO` | Falha inesperada (detalhes apenas no log, nunca na resposta) |
