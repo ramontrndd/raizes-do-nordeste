@@ -118,6 +118,13 @@ public class Pedido {
         recalcular();
     }
 
+    /** Desconto por resgate de pontos. Aplicado depois dos itens, pois o limite depende do subtotal. */
+    public void aplicarResgate(int pontos, BigDecimal valorDesconto) {
+        pontosResgatados = pontos;
+        desconto = valorDesconto;
+        recalcular();
+    }
+
     public void mudarStatus(StatusPedido novo, Long usuarioId) {
         if (!status.podeIrPara(novo)) {
             throw new RegraNegocioException("TRANSICAO_STATUS_INVALIDA",
