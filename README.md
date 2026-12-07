@@ -12,7 +12,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 | Swagger UI (local) | http://localhost:8080/swagger-ui.html |
 | OpenAPI JSON (local) | http://localhost:8080/v3/api-docs |
 | Health check (local) | http://localhost:8080/actuator/health |
-| Coleção Postman | `postman/` *(em construção)* |
+| Coleção Postman | [`postman/raizes-do-nordeste.postman_collection.json`](postman/raizes-do-nordeste.postman_collection.json) + [environment](postman/raizes-do-nordeste.postman_environment.json) |
 | DER | [`docs/diagramas/der.png`](docs/diagramas/der.png) |
 
 ## Status do projeto
@@ -29,7 +29,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Pagamento (mock) e atualização de status
 - [x] Fidelidade e consentimento (LGPD)
 - [x] Auditoria
-- [ ] Coleção Postman e plano de testes
+- [x] Coleção Postman e plano de testes
 
 ## Tecnologias
 
@@ -74,6 +74,7 @@ cp .env.example .env
 | `JWT_SECRET` | *(valor de desenvolvimento)* | Segredo HMAC do JWT, **mínimo 32 caracteres** |
 | `JWT_EXPIRATION_SECONDS` | `3600` | Validade do token |
 | `PAGAMENTO_TIMEOUT_MS` | `2000` | Tempo máximo de espera pelo gateway de pagamento |
+| `VALIDAR_HORARIO_FUNCIONAMENTO` | `true` | Recusa pedidos fora do horário da unidade. Use `false` para demonstrar a API a qualquer hora |
 | `LIQUIBASE_CONTEXTS` | `seed` | `seed` carrega os dados iniciais de demonstração |
 
 ### 3. Subir o banco de dados
@@ -119,6 +120,53 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `FidelidadeLgpdTest` | Crédito de pontos com consentimento e ausência sem ele, resgate com desconto e estorno no cancelamento, resgates inválidos (409/422), revogação do consentimento (apaga data de nascimento e para o acúmulo), exclusão da própria conta (anonimização, token invalidado, pedidos preservados), consulta de dados pessoais auditada e anonimização pelo ADMIN |
 | `AuditoriaControllerTest` | Consulta pelo ADMIN com filtros por ação, entidade e período, detalhes em JSON e `requestId`, ordem mais recente primeiro, período invertido (422), gerente (403) e sem token (401) |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
+
+## Coleção Postman
+
+A pasta `postman/` contém a coleção e o environment local.
+
+1. No Postman, importe os dois arquivos (**Import** > selecione `raizes-do-nordeste.postman_collection.json` e `raizes-do-nordeste.postman_environment.json`).
+2. Selecione o environment **Raízes do Nordeste - Local** (`baseUrl` = `http://localhost:8080`).
+3. Com a API rodando e o seed carregado, abra o **Collection Runner** e execute a coleção inteira, **na ordem das pastas**:
+   `01 - Auth` → `02 - Catálogo` → `03 - Pedidos` → `04 - Pagamento` → `05 - Status do pedido` → `06 - Fidelidade e LGPD` → `07 - Auditoria`.
+
+Os logins da pasta `01 - Auth` salvam os tokens de cada perfil no environment, e as requisições seguintes reaproveitam os IDs criados (pedido pago, pedido recusado). Cada requisição tem asserções de status e de conteúdo, e um teste da coleção confere que **todo erro** segue o formato padrão e traz o header `X-Request-Id`. A coleção pode ser executada várias vezes sobre o mesmo banco.
+
+> As unidades aceitam pedidos das 06h às 22h. Para rodar a coleção fora desse horário, suba a API com `VALIDAR_HORARIO_FUNCIONAMENTO=false`.
+
+Pela linha de comando, com [Newman](https://github.com/postmanlabs/newman) via Docker:
+
+```bash
+docker run --rm --network host -v "$PWD/postman":/etc/newman postman/newman:6-alpine \
+  run raizes-do-nordeste.postman_collection.json -e raizes-do-nordeste.postman_environment.json
+```
+
+### Plano de testes (cenários da coleção)
+
+| ID | Cenário | Requisição | Pré-condição | Resultado esperado |
+|---|---|---|---|---|
+| CT01 | Login válido | `POST /auth/login` | Seed carregado | 200 com `accessToken` |
+| CT02 | Senha incorreta | `POST /auth/login` | — | 401 `CREDENCIAIS_INVALIDAS` |
+| CT03 | Paginação fora do limite | `GET /produtos?limit=101` | — | 422 `VALIDACAO` em `limit` |
+| CT04 | Gerente de outra unidade | `POST /unidades/1/cardapio` | Token do gerente de SP | 403 `ACESSO_NEGADO` |
+| CT05 | Criar pedido pelo APP | `POST /pedidos` | Token do cliente | 201, `AGUARDANDO_PAGAMENTO`, total 51,70 |
+| CT06 | Pedido sem token | `POST /pedidos` | — | 401 `NAO_AUTENTICADO` |
+| CT07 | `canalPedido` ausente | `POST /pedidos` | Token do cliente | 422 em `canalPedido` |
+| CT08 | `canalPedido` inválido | `POST /pedidos` | Token do cliente | 422 listando os canais aceitos |
+| CT09 | Quantidade zero | `POST /pedidos` | Token do cliente | 422 em `itens[0].quantidade` |
+| CT10 | Produto inexistente | `POST /pedidos` | Token do cliente | 404 `RECURSO_NAO_ENCONTRADO` |
+| CT11 | Estoque insuficiente | `POST /pedidos` | Bolo de Macaxeira com saldo 2 | 409 `ESTOQUE_INSUFICIENTE` |
+| CT12 | Perfil sem permissão | `POST /pedidos` | Token da cozinha | 403 `ACESSO_NEGADO` |
+| CT13 | Filtro por canal | `GET /pedidos?canalPedido=APP` | Pedido criado no CT05 | 200, apenas pedidos do APP |
+| CT14 | Pagamento aprovado | `POST /pedidos/{id}/pagamentos` | Pedido do CT05 | 201 `APROVADO`, pedido `PAGO` |
+| CT15 | Idempotência | `POST /pedidos/{id}/pagamentos` | Mesma chave do CT14 | 200 com `Idempotent-Replayed: true` |
+| CT16 | Pagamento recusado | `POST /pedidos/{id}/pagamentos` | Segundo pedido | 201 `RECUSADO`, pedido segue `AGUARDANDO_PAGAMENTO` |
+| CT17 | Avanço de status | `PATCH /pedidos/{id}/status` | Pedido pago, token da cozinha | 200 `EM_PREPARO` |
+| CT18 | Transição inválida | `PATCH /pedidos/{id}/status` | Pedido não pago | 409 `TRANSICAO_STATUS_INVALIDA` |
+| CT19 | Auditoria gerada | `GET /auditoria` | Pedido cancelado | 200 com `PEDIDO_CRIADO` e `PEDIDO_CANCELADO` |
+| CT20 | Auditoria restrita | `GET /auditoria` | Token do gerente | 403 `ACESSO_NEGADO` |
+
+Além dos CTs, a coleção cobre balcão pelo atendente, pagamento sem `Idempotency-Key` (400), timeout do gateway (503), entrega pelo atendente, cancelamento, fidelidade e consulta de dados pessoais.
 
 ## Banco de dados e migrations
 
