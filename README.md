@@ -25,7 +25,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Autenticação e cadastro de usuários
 - [x] Unidades, produtos e cardápio por unidade
 - [x] Estoque por unidade
-- [ ] Pedidos (multicanal)
+- [x] Pedidos (multicanal)
 - [ ] Pagamento (mock) e atualização de status
 - [ ] Fidelidade e consentimento (LGPD)
 - [ ] Auditoria
@@ -110,6 +110,8 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `CardapioControllerTest` | Cardápio com e sem produto sazonal conforme a data, item esgotado como indisponível, unidade inexistente (404), GERENTE incluindo item na própria unidade (201, estoque criado zerado), GERENTE de outra unidade e ATENDENTE (403), produto de cozinha completa em unidade reduzida (409), item repetido (409), preço zero (422), alteração de preço e retirada do item |
 | `EstoqueTest` | Unitário de domínio: entrada, saída, saldo insuficiente sem alterar o saldo, ajuste de inventário, validações, baixa por venda e estorno |
 | `EstoqueControllerTest` | Saldo da unidade para gerente e cozinha (200), cliente e funcionário de outra unidade (403), sem token (401), entrada com movimentação e auditoria (201, com `requestId`), saída sem saldo (409 sem auditoria), ajuste, tipo `VENDA` manual (422), campos inválidos (422), produto fora da unidade (404), atendente (403) e histórico filtrado |
+| `PedidoTest` | Unitário de domínio: pedido nasce aguardando pagamento, total calculado pelos itens, produto repetido somado, fluxo completo de status, transições inválidas, cancelamento e horário de funcionamento |
+| `PedidoControllerTest` | Criação pelo APP (201, total no servidor, baixa de estoque, auditoria), `canalPedido` ausente ou inválido (422), itens inválidos (422), estoque insuficiente (409), produto fora da época (409) e inexistente (404), cliente no BALCAO (422), atendente no balcão (201), atendente de outra unidade e cozinha (403), sem token (401), filtro por canal e escopo por perfil, pedido de outro cliente (404), cancelamento com estorno e auditoria, cancelamento repetido (409) e sem motivo (422) |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Banco de dados e migrations
@@ -225,6 +227,10 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | GET | `/unidades/{id}/estoque?page=&limit=` | ADMIN ou funcionário da unidade | Saldo de estoque por produto |
 | POST | `/unidades/{id}/estoque/movimentacoes` | ADMIN ou GERENTE da unidade | Lança entrada, saída ou ajuste de inventário (auditado) |
 | GET | `/unidades/{id}/estoque/movimentacoes?produtoId=&page=&limit=` | ADMIN ou GERENTE da unidade | Histórico de movimentações |
+| POST | `/pedidos` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Cria pedido em qualquer canal (`canalPedido` obrigatório) |
+| GET | `/pedidos?canalPedido=&status=&unidadeId=&page=&limit=` | Autenticado | Lista pedidos conforme o perfil |
+| GET | `/pedidos/{id}` | Autenticado | Detalhe com itens e linha do tempo de status |
+| POST | `/pedidos/{id}/cancelar` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Cancela e devolve os itens ao estoque |
 
 A documentação completa, com exemplos de request/response e códigos de status, está no Swagger.
 
@@ -244,6 +250,20 @@ A documentação completa, com exemplos de request/response e códigos de status
 - O saldo nunca fica negativo: a API devolve 409 `ESTOQUE_INSUFICIENTE` e o banco reforça com `CHECK (quantidade >= 0)`.
 - A linha do estoque é bloqueada durante a movimentação (`SELECT ... FOR UPDATE`) e a coluna `versao` aplica lock otimista, evitando que dois acessos simultâneos leiam o mesmo saldo.
 - Toda movimentação manual grava em `auditoria_log` o usuário, o saldo anterior e o atual, o motivo, o IP e o `requestId`.
+
+### Regras dos pedidos
+
+- **Multicanal:** `canalPedido` (`APP`, `TOTEM`, `BALCAO`, `PICKUP`, `WEB`) é obrigatório na criação (422 se ausente ou inválido), fica gravado no pedido e pode ser usado como filtro na listagem.
+- Preços e total são calculados no servidor a partir do cardápio da unidade; o cliente envia só produto e quantidade. Produto repetido é somado na mesma linha.
+- Só entram produtos ativos no cardápio da unidade, dentro do período sazonal e compatíveis com a cozinha (409 `PRODUTO_INDISPONIVEL_NA_UNIDADE`). A unidade precisa estar ativa e dentro do horário de funcionamento (409 `UNIDADE_FECHADA`).
+- O estoque é baixado na mesma transação da criação. Se faltar qualquer item, nada é gravado (409 `ESTOQUE_INSUFICIENTE`). As linhas de estoque são bloqueadas sempre na mesma ordem para evitar deadlock entre pedidos simultâneos.
+- Quem pode o quê:
+  - **CLIENTE:** cria pedidos para si (não usa `BALCAO`), vê só os próprios (o pedido de outro cliente retorna 404, sem revelar que existe) e cancela antes do pagamento.
+  - **ATENDENTE/GERENTE:** atuam só na própria unidade, podem identificar o cliente com `clienteId` e cancelam até o início do preparo.
+  - **COZINHA:** consulta os pedidos da unidade.
+  - **ADMIN:** acessa todas as unidades.
+- Status: `AGUARDANDO_PAGAMENTO → PAGO → EM_PREPARO → PRONTO → ENTREGUE`, com `CANCELADO` permitido antes do preparo. Cada mudança fica em `pedido_status_historico`; transição fora do fluxo retorna 409 `TRANSICAO_STATUS_INVALIDA`.
+- O cancelamento devolve os itens ao estoque (`ESTORNO_VENDA`). Criação e cancelamento são registrados na auditoria.
 
 ### Paginação
 
@@ -307,6 +327,6 @@ O `requestId` também é devolvido no header `X-Request-Id` e aparece nos logs d
 | 403 | `ACESSO_NEGADO` | Perfil sem permissão para a operação ou gerente atuando em outra unidade |
 | 404 | `RECURSO_NAO_ENCONTRADO` | Recurso ou rota inexistente |
 | 405 | `METODO_NAO_SUPORTADO` | Método HTTP não aceito na rota |
-| 409 | `ESTOQUE_INSUFICIENTE`, `CONFLITO_CONCORRENCIA`, `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
+| 409 | `ESTOQUE_INSUFICIENTE`, `PRODUTO_INDISPONIVEL_NA_UNIDADE`, `UNIDADE_FECHADA`, `TRANSICAO_STATUS_INVALIDA`, `CANCELAMENTO_NAO_PERMITIDO`, `CONFLITO_CONCORRENCIA`, `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
 | 422 | `VALIDACAO` | Campo obrigatório ausente, formato inválido ou valor de enum inexistente (`details` indica o campo) |
 | 500 | `ERRO_INTERNO` | Falha inesperada (detalhes apenas no log, nunca na resposta) |
