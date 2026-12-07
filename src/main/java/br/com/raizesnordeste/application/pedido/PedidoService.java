@@ -2,6 +2,7 @@ package br.com.raizesnordeste.application.pedido;
 
 import br.com.raizesnordeste.application.auditoria.AuditoriaService;
 import br.com.raizesnordeste.application.catalogo.ProdutoService;
+import br.com.raizesnordeste.application.pagamento.PagamentoService;
 import br.com.raizesnordeste.application.catalogo.UnidadeService;
 import br.com.raizesnordeste.domain.exception.AcessoNegadoException;
 import br.com.raizesnordeste.domain.exception.RecursoNaoEncontradoException;
@@ -40,6 +41,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -63,7 +65,15 @@ public class PedidoService {
     private final PedidoRepository pedidoRepository;
     private final UsuarioRepository usuarioRepository;
     private final AuditoriaService auditoriaService;
+    private final AcessoPedido acessoPedido;
+    private final PagamentoService pagamentoService;
     private final Clock clock;
+
+    // Quem pode levar o pedido a cada status pelo endpoint de status. PAGO e CANCELADO têm fluxos próprios.
+    private static final Map<StatusPedido, Set<Perfil>> PERFIS_POR_STATUS = Map.of(
+            StatusPedido.EM_PREPARO, Set.of(Perfil.COZINHA, Perfil.GERENTE, Perfil.ADMIN),
+            StatusPedido.PRONTO, Set.of(Perfil.COZINHA, Perfil.GERENTE, Perfil.ADMIN),
+            StatusPedido.ENTREGUE, Set.of(Perfil.ATENDENTE, Perfil.GERENTE, Perfil.ADMIN));
 
     /**
      * Cria o pedido e baixa o estoque na mesma transação. Qualquer falha (produto indisponível,
@@ -121,22 +131,27 @@ public class PedidoService {
 
     @Transactional(readOnly = true)
     public Pedido detalhar(Long id, Solicitante solicitante) {
-        Pedido pedido = buscarComAcesso(id, solicitante);
+        Pedido pedido = acessoPedido.buscar(id, solicitante);
+        // Carrega as associações ainda dentro da transação (open-in-view desligado).
+        // Os getters devolvem listas imutáveis, por isso a coleção é percorrida em vez de usar Hibernate.initialize.
         Hibernate.initialize(pedido.getUnidade());
         pedido.getItens().forEach(i -> Hibernate.initialize(i.getProduto()));
-        Hibernate.initialize(pedido.getHistorico());
+        pedido.getHistorico().size();
         return pedido;
     }
 
     @Transactional
     public Pedido cancelar(Long id, String motivo, Solicitante solicitante) {
-        Pedido pedido = buscarComAcesso(id, solicitante);
+        Pedido pedido = acessoPedido.buscarParaAtualizacao(id, solicitante);
         StatusPedido anterior = pedido.getStatus();
         if (solicitante.ehCliente() && anterior == StatusPedido.PAGO) {
             throw new RegraNegocioException("CANCELAMENTO_NAO_PERMITIDO",
                     "Após o pagamento, o cancelamento deve ser solicitado ao atendimento da unidade.");
         }
         pedido.cancelar(motivo, solicitante.id());
+        if (anterior == StatusPedido.PAGO) {
+            pagamentoService.estornarAprovado(pedido, solicitante.id());
+        }
 
         for (ItemPedido item : itensOrdenados(pedido)) {
             estoqueRepository.buscarParaAtualizacao(pedido.getUnidade().getId(), item.getProduto().getId())
@@ -150,17 +165,27 @@ public class PedidoService {
         return detalhar(id, solicitante);
     }
 
-    /** Cliente vê só os próprios pedidos (404 nos demais, sem revelar que existem); funcionário só os da unidade. */
-    private Pedido buscarComAcesso(Long id, Solicitante solicitante) {
-        Pedido pedido = pedidoRepository.findById(id)
-                .orElseThrow(() -> new RecursoNaoEncontradoException("Pedido", id));
-        if (solicitante.ehCliente() && !pedido.pertenceAo(solicitante.id())) {
-            throw new RecursoNaoEncontradoException("Pedido", id);
+    /** Avanço operacional: cozinha prepara, atendente entrega. A transição em si é validada no domínio. */
+    @Transactional
+    public Pedido alterarStatus(Long id, StatusPedido novo, Solicitante solicitante) {
+        Set<Perfil> permitidos = PERFIS_POR_STATUS.get(novo);
+        if (permitidos == null) {
+            throw new ValidacaoException("status", novo == StatusPedido.PAGO
+                    ? "O status PAGO é definido pela confirmação do pagamento."
+                    : "Use POST /pedidos/{id}/cancelar para cancelar.");
         }
-        if (!solicitante.ehCliente() && !solicitante.atuaNaUnidade(pedido.getUnidade().getId())) {
-            throw new AcessoNegadoException("Pedido de outra unidade.");
+        if (!permitidos.contains(solicitante.perfil())) {
+            throw new AcessoNegadoException("O perfil " + solicitante.perfil() + " não pode mudar o pedido para " + novo + ".");
         }
-        return pedido;
+        Pedido pedido = acessoPedido.buscarParaAtualizacao(id, solicitante);
+        StatusPedido anterior = pedido.getStatus();
+        pedido.mudarStatus(novo, solicitante.id());
+
+        Map<String, Object> detalhes = new LinkedHashMap<>();
+        detalhes.put("de", anterior);
+        detalhes.put("para", novo);
+        auditoriaService.registrar(solicitante.id(), "PEDIDO_STATUS_ALTERADO", "PEDIDO", pedido.getId(), detalhes);
+        return detalhar(id, solicitante);
     }
 
     private Long definirCliente(NovoPedido dados, Solicitante solicitante) {

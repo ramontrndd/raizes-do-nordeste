@@ -49,6 +49,10 @@ public final class PedidoDtos {
             @NotBlank @Size(max = 255) @Schema(example = "Cliente desistiu da compra") String motivo) {
     }
 
+    public record AlterarStatusRequest(
+            @NotNull @Schema(description = "EM_PREPARO, PRONTO ou ENTREGUE", example = "EM_PREPARO") StatusPedido status) {
+    }
+
     public record ItemResponse(Long produtoId, String produto, int quantidade, BigDecimal precoUnitario, BigDecimal subtotal) {
 
         static ItemResponse de(ItemPedido i) {

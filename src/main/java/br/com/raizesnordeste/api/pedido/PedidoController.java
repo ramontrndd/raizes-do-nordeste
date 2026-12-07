@@ -4,6 +4,7 @@ import br.com.raizesnordeste.api.comum.ExemplosErro;
 import br.com.raizesnordeste.api.comum.PaginaResponse;
 import br.com.raizesnordeste.api.comum.Paginacao;
 import br.com.raizesnordeste.api.erro.ErroResponse;
+import br.com.raizesnordeste.api.pedido.PedidoDtos.AlterarStatusRequest;
 import br.com.raizesnordeste.api.pedido.PedidoDtos.CancelarPedidoRequest;
 import br.com.raizesnordeste.api.pedido.PedidoDtos.CriarPedidoRequest;
 import br.com.raizesnordeste.api.pedido.PedidoDtos.PedidoResponse;
@@ -28,6 +29,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -125,5 +127,27 @@ public class PedidoController {
     public PedidoResponse cancelar(@PathVariable Long id, @Valid @RequestBody CancelarPedidoRequest req,
                                    @AuthenticationPrincipal Jwt jwt) {
         return PedidoResponse.de(pedidoService.cancelar(id, req.motivo().trim(), UsuarioAutenticado.de(jwt).solicitante()));
+    }
+
+    @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('ATENDENTE', 'COZINHA', 'GERENTE', 'ADMIN')")
+    @Operation(summary = "Avança o status operacional do pedido",
+            description = "COZINHA: PAGO para EM_PREPARO e EM_PREPARO para PRONTO. ATENDENTE: PRONTO para ENTREGUE. "
+                    + "GERENTE e ADMIN: todos. Funcionário só altera pedidos da própria unidade. "
+                    + "PAGO vem do pagamento e CANCELADO do endpoint de cancelamento.")
+    @ApiResponse(responseCode = "200", description = "Status alterado, com o histórico atualizado")
+    @ApiResponse(responseCode = "403", description = "Perfil não pode aplicar este status ou pedido de outra unidade",
+            content = @Content(schema = @Schema(implementation = ErroResponse.class)))
+    @ApiResponse(responseCode = "404", description = "Pedido inexistente",
+            content = @Content(schema = @Schema(implementation = ErroResponse.class)))
+    @ApiResponse(responseCode = "409", description = "Transição fora do fluxo",
+            content = @Content(schema = @Schema(implementation = ErroResponse.class), examples = @ExampleObject(value = """
+                    {"error":"TRANSICAO_STATUS_INVALIDA","message":"Não é possível alterar o pedido de AGUARDANDO_PAGAMENTO para EM_PREPARO.",
+                     "details":[],"timestamp":"2026-12-07T12:00:00Z","path":"/pedidos/1/status","requestId":"b1c2d3"}""")))
+    @ApiResponse(responseCode = "422", description = "Status ausente, inválido, PAGO ou CANCELADO",
+            content = @Content(schema = @Schema(implementation = ErroResponse.class)))
+    public PedidoResponse alterarStatus(@PathVariable Long id, @Valid @RequestBody AlterarStatusRequest req,
+                                        @AuthenticationPrincipal Jwt jwt) {
+        return PedidoResponse.de(pedidoService.alterarStatus(id, req.status(), UsuarioAutenticado.de(jwt).solicitante()));
     }
 }

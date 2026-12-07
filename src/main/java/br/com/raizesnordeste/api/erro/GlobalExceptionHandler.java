@@ -2,6 +2,7 @@ package br.com.raizesnordeste.api.erro;
 
 import br.com.raizesnordeste.api.erro.ErroResponse.DetalheErro;
 import br.com.raizesnordeste.application.auth.CredenciaisInvalidasException;
+import br.com.raizesnordeste.application.pagamento.GatewayIndisponivelException;
 import br.com.raizesnordeste.domain.exception.AcessoNegadoException;
 import br.com.raizesnordeste.domain.exception.RecursoNaoEncontradoException;
 import br.com.raizesnordeste.domain.exception.RegraNegocioException;
@@ -144,6 +145,11 @@ public class GlobalExceptionHandler {
     ResponseEntity<ErroResponse> integridade(DataIntegrityViolationException ex, HttpServletRequest req) {
         log.warn("Violação de integridade: {}", ex.getMostSpecificCause().getMessage());
         return responder(HttpStatus.CONFLICT, "CONFLITO", "A operação conflita com o estado atual dos dados.", null, req);
+    }
+
+    @ExceptionHandler(GatewayIndisponivelException.class)
+    ResponseEntity<ErroResponse> gatewayIndisponivel(GatewayIndisponivelException ex, HttpServletRequest req) {
+        return responder(HttpStatus.SERVICE_UNAVAILABLE, "GATEWAY_INDISPONIVEL", ex.getMessage(), null, req);
     }
 
     @ExceptionHandler(Exception.class)
