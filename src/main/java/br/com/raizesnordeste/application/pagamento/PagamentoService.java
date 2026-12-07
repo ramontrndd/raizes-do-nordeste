@@ -1,6 +1,7 @@
 package br.com.raizesnordeste.application.pagamento;
 
 import br.com.raizesnordeste.application.auditoria.AuditoriaService;
+import br.com.raizesnordeste.application.fidelidade.FidelidadeService;
 import br.com.raizesnordeste.application.pagamento.GatewayPagamento.RespostaGateway;
 import br.com.raizesnordeste.application.pagamento.GatewayPagamento.Simulacao;
 import br.com.raizesnordeste.application.pagamento.GatewayPagamento.Solicitacao;
@@ -40,15 +41,17 @@ public class PagamentoService {
     private final PagamentoRepository pagamentoRepository;
     private final GatewayPagamento gateway;
     private final AuditoriaService auditoriaService;
+    private final FidelidadeService fidelidadeService;
     private final long timeoutMs;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public PagamentoService(AcessoPedido acessoPedido, PagamentoRepository pagamentoRepository, GatewayPagamento gateway,
-                            AuditoriaService auditoriaService, @Value("${app.pagamento.timeout-ms:2000}") long timeoutMs) {
+                            AuditoriaService auditoriaService, FidelidadeService fidelidadeService, @Value("${app.pagamento.timeout-ms:2000}") long timeoutMs) {
         this.acessoPedido = acessoPedido;
         this.pagamentoRepository = pagamentoRepository;
         this.gateway = gateway;
         this.auditoriaService = auditoriaService;
+        this.fidelidadeService = fidelidadeService;
         this.timeoutMs = timeoutMs;
     }
 
@@ -86,6 +89,7 @@ public class PagamentoService {
                 pagamento.aprovar(resposta.transacaoId(), resposta.mensagem(), resposta.payload());
                 // Mudança feita pelo sistema: o histórico fica sem usuário
                 pedido.mudarStatus(StatusPedido.PAGO, null);
+                fidelidadeService.creditarCompra(pedido);
             } else {
                 pagamento.recusar(resposta.transacaoId(), resposta.mensagem(), resposta.payload());
             }

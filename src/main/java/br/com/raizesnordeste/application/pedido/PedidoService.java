@@ -2,6 +2,7 @@ package br.com.raizesnordeste.application.pedido;
 
 import br.com.raizesnordeste.application.auditoria.AuditoriaService;
 import br.com.raizesnordeste.application.catalogo.ProdutoService;
+import br.com.raizesnordeste.application.fidelidade.FidelidadeService;
 import br.com.raizesnordeste.application.pagamento.PagamentoService;
 import br.com.raizesnordeste.application.catalogo.UnidadeService;
 import br.com.raizesnordeste.domain.exception.AcessoNegadoException;
@@ -51,7 +52,7 @@ public class PedidoService {
     }
 
     public record NovoPedido(Long unidadeId, Long clienteId, CanalPedido canalPedido, FormaPagamento formaPagamento,
-                             List<ItemSolicitado> itens) {
+                             List<ItemSolicitado> itens, Integer pontosResgatar) {
     }
 
     public record Filtro(Long unidadeId, CanalPedido canalPedido, StatusPedido status) {
@@ -67,6 +68,7 @@ public class PedidoService {
     private final AuditoriaService auditoriaService;
     private final AcessoPedido acessoPedido;
     private final PagamentoService pagamentoService;
+    private final FidelidadeService fidelidadeService;
     private final Clock clock;
 
     // Quem pode levar o pedido a cada status pelo endpoint de status. PAGO e CANCELADO têm fluxos próprios.
@@ -95,7 +97,11 @@ public class PedidoService {
                             produto.getNome() + " não está disponível no cardápio desta unidade."));
             pedido.adicionarItem(produto, solicitado.quantidade(), item.getPreco());
         }
+        if (dados.pontosResgatar() != null && dados.pontosResgatar() > 0) {
+            fidelidadeService.aplicarResgate(pedido, dados.pontosResgatar());
+        }
         pedidoRepository.save(pedido);
+        fidelidadeService.registrarResgate(pedido);
 
         // Ordem fixa por produto evita deadlock entre pedidos simultâneos com os mesmos itens
         for (ItemPedido item : itensOrdenados(pedido)) {
@@ -110,6 +116,7 @@ public class PedidoService {
         detalhes.put("canalPedido", pedido.getCanalPedido());
         detalhes.put("itens", pedido.getItens().size());
         detalhes.put("total", pedido.getTotal());
+        detalhes.put("pontosResgatados", pedido.getPontosResgatados());
         auditoriaService.registrar(solicitante.id(), "PEDIDO_CRIADO", "PEDIDO", pedido.getId(), detalhes);
         return pedido;
     }
@@ -152,6 +159,7 @@ public class PedidoService {
         if (anterior == StatusPedido.PAGO) {
             pagamentoService.estornarAprovado(pedido, solicitante.id());
         }
+        fidelidadeService.estornarPedido(pedido);
 
         for (ItemPedido item : itensOrdenados(pedido)) {
             estoqueRepository.buscarParaAtualizacao(pedido.getUnidade().getId(), item.getProduto().getId())

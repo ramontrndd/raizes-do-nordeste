@@ -15,6 +15,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
@@ -37,11 +38,15 @@ public final class PedidoDtos {
             @NotNull @Schema(example = "PIX") FormaPagamento formaPagamento,
             @Schema(description = "Usado pelo atendente para identificar o cliente. Ignorado quando o próprio cliente faz o pedido.")
             Long clienteId,
-            @NotEmpty @Size(max = 30) @Valid List<ItemRequest> itens) {
+            @NotEmpty @Size(max = 30) @Valid List<ItemRequest> itens,
+            @PositiveOrZero
+            @Schema(description = "Opcional. Pontos de fidelidade a resgatar (múltiplos de 100; 100 pontos = R$ 5,00; até 50% do pedido)",
+                    example = "100")
+            Integer pontosResgatar) {
 
         public NovoPedido dados() {
             return new NovoPedido(unidadeId, clienteId, canalPedido, formaPagamento,
-                    itens.stream().map(i -> new ItemSolicitado(i.produtoId(), i.quantidade())).toList());
+                    itens.stream().map(i -> new ItemSolicitado(i.produtoId(), i.quantidade())).toList(), pontosResgatar);
         }
     }
 
@@ -71,14 +76,14 @@ public final class PedidoDtos {
 
     public record PedidoResponse(Long id, Long unidadeId, String unidade, Long clienteId, CanalPedido canalPedido,
                                  StatusPedido status, FormaPagamento formaPagamento, BigDecimal subtotal,
-                                 BigDecimal desconto, BigDecimal total, String motivoCancelamento,
+                                 BigDecimal desconto, int pontosResgatados, BigDecimal total, String motivoCancelamento,
                                  List<ItemResponse> itens, List<HistoricoResponse> historico,
                                  OffsetDateTime criadoEm) {
 
         public static PedidoResponse de(Pedido p) {
             return new PedidoResponse(p.getId(), p.getUnidade().getId(), p.getUnidade().getNome(), p.getClienteId(),
                     p.getCanalPedido(), p.getStatus(), p.getFormaPagamento(), p.getSubtotal(), p.getDesconto(),
-                    p.getTotal(), p.getMotivoCancelamento(),
+                    p.getPontosResgatados(), p.getTotal(), p.getMotivoCancelamento(),
                     p.getItens().stream().map(ItemResponse::de).toList(),
                     p.getHistorico().stream().map(HistoricoResponse::de).toList(),
                     p.getCriadoEm());
