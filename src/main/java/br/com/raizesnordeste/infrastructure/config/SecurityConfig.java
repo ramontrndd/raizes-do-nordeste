@@ -1,5 +1,6 @@
 package br.com.raizesnordeste.infrastructure.config;
 
+import br.com.raizesnordeste.infrastructure.persistence.UsuarioRepository;
 import br.com.raizesnordeste.infrastructure.security.RespostaErroSeguranca;
 import br.com.raizesnordeste.infrastructure.security.UsuarioAutenticado;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
@@ -12,7 +13,13 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.core.OAuth2TokenValidator;
+import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
@@ -75,10 +82,17 @@ public class SecurityConfig {
     }
 
     @Bean
-    JwtDecoder jwtDecoder(SecretKey jwtSecretKey) {
-        return NimbusJwtDecoder.withSecretKey(jwtSecretKey)
+    JwtDecoder jwtDecoder(SecretKey jwtSecretKey, UsuarioRepository usuarioRepository) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSecretKey)
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
+        // Token de usuário desativado ou anonimizado (LGPD) deixa de valer imediatamente, sem esperar expirar
+        OAuth2TokenValidator<Jwt> usuarioAtivo = jwt -> usuarioRepository
+                .existsByIdAndAtivoTrueAndAnonimizadoEmIsNull(Long.valueOf(jwt.getSubject()))
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Usuário inativo", null));
+        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(JwtValidators.createDefault(), usuarioAtivo));
+        return decoder;
     }
 
     // Claim "perfil" vira ROLE_<PERFIL>, usada em @PreAuthorize("hasRole('GERENTE')")

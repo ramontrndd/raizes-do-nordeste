@@ -1,10 +1,13 @@
 package br.com.raizesnordeste.api.usuario;
 
+import br.com.raizesnordeste.domain.model.Consentimento;
+import br.com.raizesnordeste.domain.model.FinalidadeConsentimento;
 import br.com.raizesnordeste.domain.model.Perfil;
 import br.com.raizesnordeste.domain.model.Usuario;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Past;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -60,6 +63,20 @@ public final class UsuarioDtos {
             return new UsuarioResponse(u.getId(), u.getNome(), u.getEmail(), u.getTelefone(), u.getDataNascimento(),
                     u.getPerfil(), u.getUnidade() == null ? null : u.getUnidade().getId(),
                     consentimentoFidelidade, u.getCriadoEm());
+        }
+    }
+
+    public record ConsentimentoRequest(
+            @NotNull(message = "Obrigatório") @Schema(example = "FIDELIDADE") FinalidadeConsentimento finalidade,
+            @NotNull(message = "Obrigatório") @Schema(description = "true concede, false revoga", example = "false")
+            Boolean concedido) {
+    }
+
+    public record ConsentimentoResponse(FinalidadeConsentimento finalidade, boolean concedido, String versaoTermo,
+                                        OffsetDateTime registradoEm) {
+
+        public static ConsentimentoResponse de(Consentimento c) {
+            return new ConsentimentoResponse(c.getFinalidade(), c.isConcedido(), c.getVersaoTermo(), c.getRegistradoEm());
         }
     }
 }

@@ -80,6 +80,29 @@ public class Usuario {
         return email.trim().toLowerCase();
     }
 
+    /** Data de nascimento só serve à segmentação da fidelidade: sai junto com o consentimento. */
+    public void removerDataNascimento() {
+        dataNascimento = null;
+    }
+
+    /**
+     * Anonimização (LGPD): remove os dados pessoais e impede o login, mas mantém o registro
+     * para preservar pedidos e pagamentos exigidos por obrigação legal.
+     */
+    public void anonimizar(String senhaHashDescartavel) {
+        nome = "Cliente anonimizado";
+        email = "anonimizado-" + id + "@anonimizado.invalid";
+        senhaHash = senhaHashDescartavel;
+        telefone = null;
+        dataNascimento = null;
+        ativo = false;
+        anonimizadoEm = OffsetDateTime.now();
+    }
+
+    public boolean anonimizado() {
+        return anonimizadoEm != null;
+    }
+
     /** Usuário inativo ou anonimizado (LGPD) não pode mais autenticar. */
     public boolean podeAutenticar() {
         return ativo && anonimizadoEm == null;
