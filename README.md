@@ -13,13 +13,14 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 | OpenAPI JSON (local) | http://localhost:8080/v3/api-docs |
 | Health check (local) | http://localhost:8080/actuator/health |
 | Coleção Postman | [`postman/raizes-do-nordeste.postman_collection.json`](postman/raizes-do-nordeste.postman_collection.json) + [environment](postman/raizes-do-nordeste.postman_environment.json) |
-| DER | [`docs/diagramas/der.png`](docs/diagramas/der.png) |
+| Diagramas (UML e DER) | [`docs/diagramas/`](docs/diagramas/) |
 
 ## Status do projeto
 
 - [x] Estrutura do projeto (Spring Boot 4, camadas, Docker Compose, Liquibase)
 - [x] Segurança base (JWT stateless, BCrypt) e documentação OpenAPI
 - [x] Modelo de dados (DER)
+- [x] Diagramas UML (casos de uso, classes, sequência, estados e arquitetura)
 - [x] Migrations do banco e dados iniciais (seed)
 - [x] Padrão de erro da API
 - [x] Autenticação e cadastro de usuários
@@ -248,6 +249,39 @@ src/main/resources
 ├── application.yml                     Configuração (lida de variáveis de ambiente)
 └── db/changelog/                       Migrations do Liquibase (SQL)
 ```
+
+![Arquitetura](docs/diagramas/arquitetura.png)
+
+O domínio não depende de framework web nem do gateway: o pagamento passa pela porta `GatewayPagamento` (camada de aplicação), implementada por `GatewayPagamentoMock` na infraestrutura. Trocar o mock por um provedor real exige apenas uma nova implementação dessa interface.
+
+## Diagramas
+
+Todos os diagramas estão em [`docs/diagramas/`](docs/diagramas/), com a fonte PlantUML (`.puml`) e as versões renderizadas em PNG e SVG.
+
+| Diagrama | Arquivo | Conteúdo |
+|---|---|---|
+| Casos de uso | [`casos-de-uso.png`](docs/diagramas/casos-de-uso.png) | Atores (Cliente, Atendente, Cozinha, Gerente, Admin, Gateway) e casos de uso; Fluxo A destacado |
+| Classes do domínio | [`classes-dominio.png`](docs/diagramas/classes-dominio.png) | Entidades, enums e métodos com as regras de negócio |
+| Sequência do Fluxo A | [`sequencia-fluxo-a.png`](docs/diagramas/sequencia-fluxo-a.png) | Pedido → Pagamento (mock) → Status, com recusa, timeout e idempotência |
+| Estados | [`estados-pedido.png`](docs/diagramas/estados-pedido.png) | Máquinas de estado do pedido e do pagamento |
+| Arquitetura | [`arquitetura.png`](docs/diagramas/arquitetura.png) | Camadas e dependências |
+| DER | [`der.png`](docs/diagramas/der.png) | Tabelas, chaves e relacionamentos (igual às migrations) |
+
+### Casos de uso
+
+![Casos de uso](docs/diagramas/casos-de-uso.png)
+
+### Sequência do Fluxo A
+
+![Sequência do Fluxo A](docs/diagramas/sequencia-fluxo-a.png)
+
+### Estados do pedido e do pagamento
+
+![Estados](docs/diagramas/estados-pedido.png)
+
+### Classes do domínio
+
+![Classes do domínio](docs/diagramas/classes-dominio.png)
 
 ## Modelo de dados
 

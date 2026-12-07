@@ -1,0 +1,73 @@
+@startuml arquitetura
+' Arquitetura em camadas da API: a requisição desce pelas camadas; a camada de domínio não depende de nenhuma outra
+!theme plain
+top to bottom direction
+skinparam defaultFontName "DejaVu Sans"
+skinparam defaultFontSize 11
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam packageStyle rectangle
+skinparam nodesep 30
+skinparam ranksep 45
+skinparam component {
+  BackgroundColor #FFFFFF
+  BorderColor #555555
+}
+
+title Arquitetura em camadas — br.com.raizesnordeste
+
+actor "Canais: App, Web, Totem,\nBalcão, Pick-up" as Canais
+
+package "infrastructure (entrada)" as INFRA_IN #F3F7FB {
+  [RequestIdFilter\nX-Request-Id + MDC] as RID
+  [Spring Security\nJWT HS256, BCrypt] as SEC
+}
+
+package "api" as API #F2E6D0 {
+  [Controllers REST\n+ @PreAuthorize] as CTRL
+  [DTOs + Bean Validation] as DTO
+  [GlobalExceptionHandler\nerro padrão] as GEH
+}
+
+package "application" as APP #FBF7F0 {
+  [Casos de uso\nPedidoService, PagamentoService,\nEstoqueService, FidelidadeService] as SVC
+  [AuditoriaService] as AUD
+  interface "GatewayPagamento" as PORTA
+}
+
+package "domain" as DOM #F4FAF1 {
+  [Entidades e regras\nPedido, Estoque, Pagamento,\nProgramaFidelidade] as ENT
+  [Exceções de negócio] as EXC
+}
+
+package "infrastructure (saída)" as INFRA_OUT #F3F7FB {
+  [Repositórios JPA] as REPO
+  [GatewayPagamentoMock] as MOCK
+}
+
+database "PostgreSQL\nmigrations Liquibase" as DB
+cloud "Provedor de pagamento\n(futuro)" as EXT
+
+Canais --> RID : HTTP / JSON
+RID -right-> SEC
+SEC --> CTRL
+CTRL -right-> DTO
+CTRL --> SVC
+SVC -right-> AUD
+SVC --> ENT
+ENT -right-> EXC
+GEH ..> EXC : traduz para\nHTTP 4xx/5xx
+SVC ..> PORTA
+ENT -[hidden]-> REPO
+SVC --> REPO
+MOCK ..|> PORTA
+MOCK ..> EXT : substituível
+REPO --> DB
+
+legend right
+  api: entrada HTTP, validação e formato das respostas.
+  application: orquestra os casos de uso e as transações.
+  domain: regras de negócio, sem dependência de framework web.
+  infrastructure: segurança, persistência e integrações externas.
+endlegend
+@enduml
