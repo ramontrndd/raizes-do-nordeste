@@ -43,6 +43,9 @@ app:
       secret: ${JWT_SECRET:troque-este-segredo-de-desenvolvimento-com-32+chars}
       expiration-seconds: ${JWT_EXPIRATION_SECONDS:3600}
       issuer: raizes-do-nordeste
+  pedidos:
+    # Recusa pedidos fora do horário de funcionamento da unidade (409 UNIDADE_FECHADA)
+    validar-horario-funcionamento: ${VALIDAR_HORARIO_FUNCIONAMENTO:true}
   pagamento:
     # Tempo máximo de espera pelo gateway. Acima disso a tentativa fica com status ERRO
     timeout-ms: ${PAGAMENTO_TIMEOUT_MS:2000}

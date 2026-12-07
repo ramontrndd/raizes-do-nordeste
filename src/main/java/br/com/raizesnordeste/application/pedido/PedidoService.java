@@ -28,6 +28,7 @@ import br.com.raizesnordeste.infrastructure.persistence.UsuarioRepository;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.hibernate.Hibernate;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -70,6 +71,10 @@ public class PedidoService {
     private final PagamentoService pagamentoService;
     private final FidelidadeService fidelidadeService;
     private final Clock clock;
+
+    // Pode ser desligado para demonstrações fora do horário das unidades (VALIDAR_HORARIO_FUNCIONAMENTO=false)
+    @Value("${app.pedidos.validar-horario-funcionamento:true}")
+    private boolean validarHorario;
 
     // Quem pode levar o pedido a cada status pelo endpoint de status. PAGO e CANCELADO têm fluxos próprios.
     private static final Map<StatusPedido, Set<Perfil>> PERFIS_POR_STATUS = Map.of(
@@ -219,7 +224,7 @@ public class PedidoService {
         if (!unidade.isAtiva()) {
             throw new RegraNegocioException("UNIDADE_INATIVA", "A unidade não está recebendo pedidos.");
         }
-        if (!unidade.estaAbertaEm(LocalTime.now(clock))) {
+        if (validarHorario && !unidade.estaAbertaEm(LocalTime.now(clock))) {
             throw new RegraNegocioException("UNIDADE_FECHADA", "A unidade funciona das "
                     + unidade.getHorarioAbertura() + " às " + unidade.getHorarioFechamento() + ".");
         }
