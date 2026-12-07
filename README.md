@@ -28,7 +28,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Pedidos (multicanal)
 - [x] Pagamento (mock) e atualização de status
 - [x] Fidelidade e consentimento (LGPD)
-- [ ] Auditoria
+- [x] Auditoria
 - [ ] Coleção Postman e plano de testes
 
 ## Tecnologias
@@ -117,6 +117,7 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `FluxoPedidoPagamentoTest` | Fluxo A completo: pagamento aprovado (pedido PAGO, auditoria), idempotência (200 com `Idempotent-Replayed`), pedido já pago (409), recusado e nova tentativa, timeout do gateway (503 e repetição com a mesma chave), chave ausente (400) ou de outro pedido (409), pedido de outro cliente (404), status pela cozinha e entrega pelo atendente, transições e perfis inválidos (409/422/403), cancelamento de pedido pago com estorno e pedido em preparo (409) |
 | `ProgramaFidelidadeTest` | Unitário de domínio: 1 ponto por real, 100 pontos = R$ 5,00, múltiplos de 100 e limite de 50% |
 | `FidelidadeLgpdTest` | Crédito de pontos com consentimento e ausência sem ele, resgate com desconto e estorno no cancelamento, resgates inválidos (409/422), revogação do consentimento (apaga data de nascimento e para o acúmulo), exclusão da própria conta (anonimização, token invalidado, pedidos preservados), consulta de dados pessoais auditada e anonimização pelo ADMIN |
+| `AuditoriaControllerTest` | Consulta pelo ADMIN com filtros por ação, entidade e período, detalhes em JSON e `requestId`, ordem mais recente primeiro, período invertido (422), gerente (403) e sem token (401) |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Banco de dados e migrations
@@ -226,6 +227,7 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | POST | `/usuarios/{id}/anonimizacao` | ADMIN | Anonimiza um cliente a pedido do titular |
 | GET | `/fidelidade/saldo` | CLIENTE | Saldo de pontos e valor disponível |
 | GET | `/fidelidade/extrato?page=&limit=` | CLIENTE | Créditos, resgates e estornos |
+| GET | `/auditoria?acao=&entidade=&entidadeId=&usuarioId=&de=&ate=&page=&limit=` | ADMIN | Trilha de auditoria |
 | GET | `/unidades?page=&limit=` | Público | Unidades ativas (paginado) |
 | GET | `/unidades/{id}` | Público | Detalhe da unidade |
 | POST / PUT / DELETE | `/unidades`, `/unidades/{id}` | ADMIN | Cadastra, atualiza e desativa unidades |
@@ -332,6 +334,24 @@ Após o pagamento, o status avança por `PATCH /pedidos/{id}/status`:
 - **Minimização:** o token JWT não carrega dados pessoais; os logs registram apenas IDs.
 - **Eliminação:** `DELETE /usuarios/me` (ou `POST /usuarios/{id}/anonimizacao` pelo ADMIN) substitui nome, e-mail, telefone e data de nascimento, revoga os consentimentos e invalida imediatamente os tokens já emitidos.
 - **Acesso a dados pessoais:** a consulta de um usuário pelo ADMIN grava `DADOS_PESSOAIS_CONSULTADOS` na auditoria.
+
+### Auditoria
+
+Ações sensíveis são gravadas em `auditoria_log` na mesma transação da operação (se a operação falha, o registro também é desfeito), com usuário, IP, `requestId` e detalhes em JSON. A tabela é somente inserção: um trigger no banco bloqueia `UPDATE` e `DELETE`.
+
+| Entidade | Ações registradas |
+|---|---|
+| `PEDIDO` | `PEDIDO_CRIADO`, `PEDIDO_STATUS_ALTERADO`, `PEDIDO_CANCELADO` |
+| `PAGAMENTO` | `PAGAMENTO_APROVADO`, `PAGAMENTO_RECUSADO`, `PAGAMENTO_ERRO`, `PAGAMENTO_ESTORNADO` |
+| `ESTOQUE` | `ESTOQUE_ENTRADA`, `ESTOQUE_SAIDA`, `ESTOQUE_AJUSTE` |
+| `USUARIO` | `CONSENTIMENTO_CONCEDIDO`, `CONSENTIMENTO_REVOGADO`, `DADOS_PESSOAIS_CONSULTADOS`, `USUARIO_ANONIMIZADO` |
+
+```bash
+curl "http://localhost:8080/auditoria?entidade=PEDIDO&acao=PEDIDO_CANCELADO&de=2026-12-01" \
+  -H "Authorization: Bearer <token do admin>"
+```
+
+O `requestId` de cada registro é o mesmo devolvido no header `X-Request-Id` e gravado nos logs, o que liga a resposta da API, o log e a auditoria.
 
 ### Paginação
 
