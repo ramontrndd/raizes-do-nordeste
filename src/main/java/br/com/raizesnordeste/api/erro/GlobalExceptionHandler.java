@@ -10,6 +10,7 @@ import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
@@ -125,6 +126,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(RegraNegocioException.class)
     ResponseEntity<ErroResponse> regraNegocio(RegraNegocioException ex, HttpServletRequest req) {
         return responder(HttpStatus.CONFLICT, ex.getCodigo(), ex.getMessage(), null, req);
+    }
+
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    ResponseEntity<ErroResponse> concorrencia(ObjectOptimisticLockingFailureException ex, HttpServletRequest req) {
+        return responder(HttpStatus.CONFLICT, "CONFLITO_CONCORRENCIA",
+                "O registro foi alterado por outra operação. Tente novamente.", null, req);
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
