@@ -24,7 +24,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Padrão de erro da API
 - [x] Autenticação e cadastro de usuários
 - [x] Unidades, produtos e cardápio por unidade
-- [ ] Estoque por unidade
+- [x] Estoque por unidade
 - [ ] Pedidos (multicanal)
 - [ ] Pagamento (mock) e atualização de status
 - [ ] Fidelidade e consentimento (LGPD)
@@ -108,6 +108,8 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `UsuarioControllerTest` | Cadastro com consentimento (201, senha só como hash BCrypt), e-mail duplicado (409), formato inválido (422), minimização LGPD, acesso sem token e com token inválido (401), `/usuarios/me` sem expor a senha e rota inexistente (404) |
 | `UnidadeProdutoControllerTest` | Listagens públicas paginadas, `limit` acima de 100 (422), filtro por categoria, produto inexistente (404), cadastro por ADMIN (201), nome duplicado (409), GERENTE sem permissão (403), sem token (401), período sazonal e horário inválidos (422), região inexistente (422) e desativação de unidade |
 | `CardapioControllerTest` | Cardápio com e sem produto sazonal conforme a data, item esgotado como indisponível, unidade inexistente (404), GERENTE incluindo item na própria unidade (201, estoque criado zerado), GERENTE de outra unidade e ATENDENTE (403), produto de cozinha completa em unidade reduzida (409), item repetido (409), preço zero (422), alteração de preço e retirada do item |
+| `EstoqueTest` | Unitário de domínio: entrada, saída, saldo insuficiente sem alterar o saldo, ajuste de inventário, validações, baixa por venda e estorno |
+| `EstoqueControllerTest` | Saldo da unidade para gerente e cozinha (200), cliente e funcionário de outra unidade (403), sem token (401), entrada com movimentação e auditoria (201, com `requestId`), saída sem saldo (409 sem auditoria), ajuste, tipo `VENDA` manual (422), campos inválidos (422), produto fora da unidade (404), atendente (403) e histórico filtrado |
 | `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Banco de dados e migrations
@@ -220,6 +222,9 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | GET | `/unidades/{id}/cardapio?data=` | Público | Cardápio vendável da unidade na data (padrão: hoje) |
 | POST | `/unidades/{id}/cardapio` | ADMIN ou GERENTE da unidade | Inclui produto com preço local |
 | PUT / DELETE | `/unidades/{id}/cardapio/{produtoId}` | ADMIN ou GERENTE da unidade | Altera preço/ativo ou retira o item |
+| GET | `/unidades/{id}/estoque?page=&limit=` | ADMIN ou funcionário da unidade | Saldo de estoque por produto |
+| POST | `/unidades/{id}/estoque/movimentacoes` | ADMIN ou GERENTE da unidade | Lança entrada, saída ou ajuste de inventário (auditado) |
+| GET | `/unidades/{id}/estoque/movimentacoes?produtoId=&page=&limit=` | ADMIN ou GERENTE da unidade | Histórico de movimentações |
 
 A documentação completa, com exemplos de request/response e códigos de status, está no Swagger.
 
@@ -230,6 +235,15 @@ A documentação completa, com exemplos de request/response e códigos de status
 - O campo `disponivel` indica se há saldo no estoque da unidade.
 - O GERENTE só gerencia o cardápio da própria unidade (claim `unidadeId` do token). Em outra unidade recebe 403.
 - Exclusões são lógicas (`ativa`/`ativo = false`), preservando o histórico de pedidos.
+
+### Regras do estoque
+
+- Cada unidade tem estoque próprio. Todo item de cardápio tem um registro de estoque, mesmo zerado.
+- Lançamentos manuais: `ENTRADA` e `SAIDA` informam a quantidade movimentada; `AJUSTE` informa o saldo contado no inventário e o sistema registra a diferença. O motivo é obrigatório.
+- `VENDA` e `ESTORNO_VENDA` são gerados automaticamente pelos pedidos e não podem ser lançados à mão (422).
+- O saldo nunca fica negativo: a API devolve 409 `ESTOQUE_INSUFICIENTE` e o banco reforça com `CHECK (quantidade >= 0)`.
+- A linha do estoque é bloqueada durante a movimentação (`SELECT ... FOR UPDATE`) e a coluna `versao` aplica lock otimista, evitando que dois acessos simultâneos leiam o mesmo saldo.
+- Toda movimentação manual grava em `auditoria_log` o usuário, o saldo anterior e o atual, o motivo, o IP e o `requestId`.
 
 ### Paginação
 
@@ -293,6 +307,6 @@ O `requestId` também é devolvido no header `X-Request-Id` e aparece nos logs d
 | 403 | `ACESSO_NEGADO` | Perfil sem permissão para a operação ou gerente atuando em outra unidade |
 | 404 | `RECURSO_NAO_ENCONTRADO` | Recurso ou rota inexistente |
 | 405 | `METODO_NAO_SUPORTADO` | Método HTTP não aceito na rota |
-| 409 | `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
+| 409 | `ESTOQUE_INSUFICIENTE`, `CONFLITO_CONCORRENCIA`, `EMAIL_JA_CADASTRADO`, `PRODUTO_JA_CADASTRADO`, `PRODUTO_JA_NO_CARDAPIO`, `PRODUTO_INCOMPATIVEL_COM_UNIDADE` e demais regras de negócio | Conflito com uma regra de negócio |
 | 422 | `VALIDACAO` | Campo obrigatório ausente, formato inválido ou valor de enum inexistente (`details` indica o campo) |
 | 500 | `ERRO_INTERNO` | Falha inesperada (detalhes apenas no log, nunca na resposta) |
