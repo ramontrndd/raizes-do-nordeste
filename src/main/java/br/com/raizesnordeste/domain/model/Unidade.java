@@ -89,6 +89,10 @@ public class Unidade {
         return !(produto.isExigeCozinhaCompleta() && tipoCozinha == TipoCozinha.REDUZIDA);
     }
 
+    public boolean estaAbertaEm(LocalTime horario) {
+        return !horario.isBefore(horarioAbertura) && horario.isBefore(horarioFechamento);
+    }
+
     @PrePersist
     void aoCriar() {
         criadoEm = OffsetDateTime.now();
