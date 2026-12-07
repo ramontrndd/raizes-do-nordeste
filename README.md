@@ -14,6 +14,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 | Health check (local) | http://localhost:8080/actuator/health |
 | Coleção Postman | [`postman/raizes-do-nordeste.postman_collection.json`](postman/raizes-do-nordeste.postman_collection.json) + [environment](postman/raizes-do-nordeste.postman_environment.json) |
 | Diagramas (UML e DER) | [`docs/diagramas/`](docs/diagramas/) |
+| Casos de uso detalhados | [`docs/casos-de-uso.md`](docs/casos-de-uso.md) |
 
 ## Status do projeto
 
@@ -270,6 +271,8 @@ Todos os diagramas estão em [`docs/diagramas/`](docs/diagramas/), com a fonte P
 ### Casos de uso
 
 ![Casos de uso](docs/diagramas/casos-de-uso.png)
+
+A descrição detalhada dos casos críticos do Fluxo A (**Realizar pedido**, **Solicitar pagamento** e **Atualizar status**) está em [`docs/casos-de-uso.md`](docs/casos-de-uso.md). Ela inclui pré e pós-condições, fluxo principal, fluxos alternativos, exceções e regras de negócio.
 
 ### Sequência do Fluxo A
 
