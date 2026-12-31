@@ -16,11 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
-/**
- * Worker que entrega as notificações (envio simulado). Um provedor externo instável é imitado por
- * {@code app.notificacoes.taxa-falha}: a falha rejeita a mensagem, ela espera na fila de retry e volta.
- * Depois de {@code app.notificacoes.max-tentativas}, segue para a DLQ para análise manual.
- */
+/** Entrega as notificações (envio simulado). Falhas passam pela fila de retry e, esgotadas as tentativas, vão para a DLQ. */
 @Slf4j
 @Component
 @ConditionalOnProperty(name = "app.mensageria.habilitada", havingValue = "true")
@@ -67,8 +63,8 @@ public class NotificacaoWorker {
                             VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING""")
                     .params(n.id(), n.canal(), n.pedidoId(), tentativa)
                     .update();
-            painel.registrar("rabbit", "✔ %s entregue (tentativa %d, fila %s): %s"
-                    .formatted(n.canal(), tentativa, fila, n.mensagem()));
+            painel.registrar("rabbit", "%s do pedido #%d entregue (tentativa %d, fila %s)"
+                    .formatted(n.canal(), n.pedidoId(), tentativa, fila));
         } catch (RuntimeException e) {
             if (tentativa >= maxTentativas) {
                 Message paraDlq = MessageBuilder.fromMessage(mensagem)
@@ -77,11 +73,11 @@ public class NotificacaoWorker {
                         .setHeader("x-tentativas", tentativa)
                         .build();
                 rabbit.send(MensageriaConfig.EXCHANGE_DLQ, "", paraDlq);
-                painel.registrar("rabbit", "☠ %s do pedido #%d falhou %d vezes, enviada para a DLQ"
+                painel.registrar("rabbit", "%s do pedido #%d falhou %d vezes, enviada para a DLQ"
                         .formatted(n.canal(), n.pedidoId(), tentativa));
                 return; // confirma (ack) a original: a cópia segue na DLQ
             }
-            painel.registrar("rabbit", "✖ %s do pedido #%d falhou na tentativa %d (%s), nova tentativa em instantes"
+            painel.registrar("rabbit", "%s do pedido #%d falhou na tentativa %d (%s), nova tentativa em instantes"
                     .formatted(n.canal(), n.pedidoId(), tentativa, e.getMessage()));
             // Rejeita sem recolocar na fila: o RabbitMQ manda para o exchange de retry (dead letter da fila)
             throw new AmqpRejectAndDontRequeueException(e.getMessage());

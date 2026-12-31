@@ -29,6 +29,7 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -109,6 +110,11 @@ class MensageriaIntegracaoTest {
             assertThat(contar("SELECT count(*) FROM notificacao_enviada WHERE pedido_id = ? AND canal = 'push'", pedidoId))
                     .isEqualTo(1);
         });
+
+        // O painel é público: não pode expor o cliente nem o valor
+        String corpoPainel = mvc.perform(get("/painel")).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(corpoPainel).contains("\"pedidoId\":" + pedidoId).doesNotContain("clienteId", "total", "R$");
 
         // A cozinha avança o pedido e o painel acompanha
         mvc.perform(patch("/pedidos/" + pedidoId + "/status").header(HttpHeaders.AUTHORIZATION, TokenTeste.bearer(mvc, COZINHA))

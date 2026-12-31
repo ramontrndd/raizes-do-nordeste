@@ -14,13 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-/**
- * Lê a tabela outbox e publica no Kafka o que ainda não foi publicado.
- *
- * <p>Garantia <b>at-least-once</b>: se o Kafka confirmar o envio e a aplicação cair antes de marcar a linha, o evento é
- * publicado de novo na próxima rodada. Por isso todo consumidor trata o {@code eventoId} de forma idempotente.
- * {@code FOR UPDATE SKIP LOCKED} permite rodar várias instâncias da API sem que duas publiquem o mesmo lote.
- */
+/** Publica no Kafka os eventos pendentes da outbox. Entrega at-least-once: os consumidores precisam ser idempotentes. */
 @Slf4j
 @Component
 @ConditionalOnProperty(name = "app.mensageria.habilitada", havingValue = "true")

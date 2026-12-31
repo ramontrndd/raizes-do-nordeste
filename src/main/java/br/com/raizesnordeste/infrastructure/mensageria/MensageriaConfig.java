@@ -15,26 +15,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-/**
- * Topologia da mensageria.
- *
- * <p><b>Kafka</b> guarda os fatos do negócio (o que aconteceu com cada pedido). A chave da mensagem é o id do pedido,
- * então todos os eventos de um mesmo pedido caem na mesma partição e são lidos em ordem. Vários consumidores
- * (painel da cozinha, roteador de notificações) leem o mesmo tópico, cada um no seu consumer group.
- *
- * <p><b>RabbitMQ</b> distribui trabalho a executar (enviar uma notificação). Cada mensagem é processada por um único
- * worker. Falhas voltam para a fila depois de um intervalo (fila de retry com TTL) e, esgotadas as tentativas,
- * vão para a dead letter queue.
- *
- * <pre>
- *  raizes.notificacoes (topic) ─ notificacao.push   ─▶ notificacoes.push   ─┐
- *                              ─ notificacao.email  ─▶ notificacoes.email  ─┼─ rejeitada ─▶ raizes.notificacoes.retry
- *                              ─ notificacao.painel ─▶ notificacoes.painel ─┘                     │
- *          ▲                                                                                      ▼
- *          └──────────────────────── TTL 5 s expira ◀──────────────────────────────── notificacoes.retry
- *  após N tentativas o worker publica em raizes.notificacoes.dlq ─▶ notificacoes.dlq
- * </pre>
- */
+/** Tópico do Kafka (eventos do pedido) e filas do RabbitMQ (notificações, com retry por TTL e DLQ). */
 @Configuration
 @EnableScheduling
 @ConditionalOnProperty(name = "app.mensageria.habilitada", havingValue = "true")

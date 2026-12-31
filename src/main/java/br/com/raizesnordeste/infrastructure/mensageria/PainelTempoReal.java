@@ -5,6 +5,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.Instant;
 import java.time.LocalTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -17,23 +18,29 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/**
- * Estado do painel da cozinha (projeção montada a partir dos eventos do Kafka) e envio ao navegador via SSE.
- * Também mostra um log de tudo que passa pelos brokers, para visualizar o fluxo.
- */
+/** Projeção dos pedidos na cozinha, montada a partir do Kafka e enviada ao navegador via SSE. */
 @Component
 public class PainelTempoReal {
 
     public record LinhaLog(String hora, String origem, String texto) {
     }
 
-    public record Snapshot(List<PedidoEvento> pedidos, List<LinhaLog> log) {
+    // O painel é público: não inclui cliente nem valores
+    public record PedidoPainel(Long pedidoId, String canalPedido, String status, List<PedidoEvento.Item> itens,
+                               Instant ocorridoEm) {
+
+        static PedidoPainel de(PedidoEvento e) {
+            return new PedidoPainel(e.pedidoId(), e.canalPedido(), e.status(), e.itens(), e.ocorridoEm());
+        }
+    }
+
+    public record Snapshot(List<PedidoPainel> pedidos, List<LinhaLog> log) {
     }
 
     private static final Set<String> STATUS_NA_COZINHA = Set.of("PAGO", "EM_PREPARO", "PRONTO");
     private static final int LIMITE_LOG = 80;
 
-    private final Map<Long, PedidoEvento> pedidos = new ConcurrentHashMap<>();
+    private final Map<Long, PedidoPainel> pedidos = new ConcurrentHashMap<>();
     private final Deque<LinhaLog> log = new ConcurrentLinkedDeque<>();
     private final List<SseEmitter> conexoes = new CopyOnWriteArrayList<>();
 
@@ -48,23 +55,24 @@ public class PainelTempoReal {
     }
 
     public Snapshot snapshot() {
-        List<PedidoEvento> ativos = new ArrayList<>(pedidos.values());
-        ativos.sort(Comparator.comparing(PedidoEvento::pedidoId));
+        List<PedidoPainel> ativos = new ArrayList<>(pedidos.values());
+        ativos.sort(Comparator.comparing(PedidoPainel::pedidoId));
         return new Snapshot(ativos, List.copyOf(log));
     }
 
     /** Aplica o evento à projeção. Reprocessar o mesmo evento não muda o resultado (idempotente). */
     public void aplicar(PedidoEvento evento) {
-        PedidoEvento atual = pedidos.get(evento.pedidoId());
+        PedidoPainel atual = pedidos.get(evento.pedidoId());
         if (atual != null && atual.ocorridoEm().isAfter(evento.ocorridoEm())) {
             return; // evento antigo (replay ou reentrega): o painel já está mais adiante
         }
+        PedidoPainel novo = PedidoPainel.de(evento);
         if (STATUS_NA_COZINHA.contains(evento.status())) {
-            pedidos.put(evento.pedidoId(), evento);
+            pedidos.put(evento.pedidoId(), novo);
         } else {
             pedidos.remove(evento.pedidoId());
         }
-        transmitir("pedido", evento);
+        transmitir("pedido", novo);
     }
 
     public void registrar(String origem, String texto) {

@@ -42,7 +42,7 @@ public class SecurityConfig {
             "/swagger-ui/**",
             "/swagger-ui.html",
             "/actuator/health/**",
-            // Painel da cozinha (demonstração da mensageria): só mostra número, status e itens dos pedidos
+            // Painel da cozinha (demonstração da mensageria): só mostra número, canal, status e itens dos pedidos
             "/painel", "/painel/stream", "/painel.html",
             "/error"
     };

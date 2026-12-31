@@ -10,12 +10,7 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
-/**
- * Ponte Kafka → RabbitMQ (consumer group "notificacoes").
- * Lê os fatos do Kafka e decide quais viram trabalho: uma notificação por canal, roteada pelo topic exchange.
- * O canal de entrega depende de onde o pedido foi feito: APP recebe push, WEB e PICKUP recebem e-mail,
- * TOTEM e BALCAO chamam a senha no painel da loja.
- */
+/** Lê os eventos do Kafka e envia ao RabbitMQ os que geram notificação, na fila do canal do pedido. */
 @Slf4j
 @Component
 @RequiredArgsConstructor
