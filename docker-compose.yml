@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:17-alpine
-    container_name: raizes-postgres
+    container_name: ${POSTGRES_CONTAINER_NAME:-raizes-postgres}
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-raizes_nordeste}
@@ -18,6 +18,65 @@ services:
       timeout: 5s
       retries: 10
 
+  # Kafka em modo KRaft (sem ZooKeeper), um nó só. Dois listeners: 9092 para quem roda no host
+  # (./mvnw spring-boot:run) e kafka:29092 para os outros containers (API em container, Kafka UI)
+  kafka:
+    image: apache/kafka:4.1.1
+    restart: unless-stopped
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,CONTROLLER://:9093,EXTERNAL://:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  # Interface web para ver tópicos, partições, mensagens e consumer groups: http://localhost:8085
+  kafka-ui:
+    image: kafbat/kafka-ui:latest
+    restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "${KAFKA_UI_PORT:-8085}:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: raizes
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+
+  # RabbitMQ com o painel de administração: http://localhost:15672 (raizes / raizes)
+  rabbitmq:
+    image: rabbitmq:4.1-management-alpine
+    restart: unless-stopped
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_UI_PORT:-15672}:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-raizes}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-raizes}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
   # API empacotada em container. Sobe apenas com: docker compose --profile app up -d --build
   api:
     profiles: ["app"]
@@ -26,7 +85,17 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USERNAME: ${RABBITMQ_USERNAME:-raizes}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-raizes}
+      NOTIFICACOES_TAXA_FALHA: ${NOTIFICACOES_TAXA_FALHA:-0.3}
       DB_HOST: postgres
       DB_PORT: 5432
       DB_NAME: ${DB_NAME:-raizes_nordeste}
@@ -41,3 +110,5 @@ services:
 
 volumes:
   postgres-data:
+  kafka-data:
+  rabbitmq-data:
