@@ -1,6 +1,8 @@
 package br.com.raizesnordeste.application.pagamento;
 
 import br.com.raizesnordeste.application.auditoria.AuditoriaService;
+import br.com.raizesnordeste.application.eventos.EventosPedido;
+import br.com.raizesnordeste.application.eventos.PedidoEvento;
 import br.com.raizesnordeste.application.fidelidade.FidelidadeService;
 import br.com.raizesnordeste.application.pagamento.GatewayPagamento.RespostaGateway;
 import br.com.raizesnordeste.application.pagamento.GatewayPagamento.Simulacao;
@@ -42,16 +44,19 @@ public class PagamentoService {
     private final GatewayPagamento gateway;
     private final AuditoriaService auditoriaService;
     private final FidelidadeService fidelidadeService;
+    private final EventosPedido eventosPedido;
     private final long timeoutMs;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     public PagamentoService(AcessoPedido acessoPedido, PagamentoRepository pagamentoRepository, GatewayPagamento gateway,
-                            AuditoriaService auditoriaService, FidelidadeService fidelidadeService, @Value("${app.pagamento.timeout-ms:2000}") long timeoutMs) {
+                            AuditoriaService auditoriaService, FidelidadeService fidelidadeService, EventosPedido eventosPedido,
+                            @Value("${app.pagamento.timeout-ms:2000}") long timeoutMs) {
         this.acessoPedido = acessoPedido;
         this.pagamentoRepository = pagamentoRepository;
         this.gateway = gateway;
         this.auditoriaService = auditoriaService;
         this.fidelidadeService = fidelidadeService;
+        this.eventosPedido = eventosPedido;
         this.timeoutMs = timeoutMs;
     }
 
@@ -90,8 +95,10 @@ public class PagamentoService {
                 // Mudança feita pelo sistema: o histórico fica sem usuário
                 pedido.mudarStatus(StatusPedido.PAGO, null);
                 fidelidadeService.creditarCompra(pedido);
+                eventosPedido.registrar(PedidoEvento.PEDIDO_PAGO, pedido);
             } else {
                 pagamento.recusar(resposta.transacaoId(), resposta.mensagem(), resposta.payload());
+                eventosPedido.registrar(PedidoEvento.PAGAMENTO_RECUSADO, pedido);
             }
         } catch (GatewayIndisponivelException e) {
             log.warn("Gateway indisponível para o pedido {}: {}", pedidoId, e.getMessage());

@@ -28,7 +28,7 @@ class SchemaBancoDadosTest {
     private JdbcTemplate jdbc;
 
     @Test
-    @DisplayName("Cria as 13 tabelas do modelo de dados")
+    @DisplayName("Cria as 13 tabelas do modelo de dados e as 2 da mensageria")
     void criaTodasAsTabelasDoDer() {
         List<String> tabelas = jdbc.queryForList("""
                 SELECT table_name FROM information_schema.tables
@@ -39,7 +39,9 @@ class SchemaBancoDadosTest {
                 "unidade", "produto", "cardapio_unidade", "estoque", "movimentacao_estoque",
                 "usuario", "consentimento", "fidelidade_movimento",
                 "pedido", "item_pedido", "pedido_status_historico", "pagamento",
-                "auditoria_log");
+                "auditoria_log",
+                // Mensageria: outbox de eventos e idempotência do worker de notificações
+                "outbox_evento", "notificacao_enviada");
     }
 
     @Test
