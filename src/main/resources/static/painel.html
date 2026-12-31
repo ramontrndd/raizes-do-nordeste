@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raízes do Nordeste · Painel da cozinha</title>
+<style>
+  :root {
+    --bg: #f6f3ee; --surface: #fffdf9; --ink: #2b2420; --muted: #7a6e66; --line: #e6ddd2;
+    --accent: #b5532a; --pago: #3b6ea8; --preparo: #c98a12; --pronto: #2f8a57;
+    --kafka: #3b6ea8; --ponte: #7b4fa3; --rabbit: #c25a1d; --erro: #b3261e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
+           padding: 16px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  h1 { font-size: 18px; margin: 0; }
+  h1 small { font-weight: 400; color: var(--muted); }
+  nav a { color: var(--accent); margin-left: 16px; text-decoration: none; font-weight: 500; }
+  nav a:hover { text-decoration: underline; }
+  .acoes { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 24px; border-bottom: 1px solid var(--line); align-items: center; }
+  .acoes span { color: var(--muted); margin-right: 4px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+           padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primario { background: var(--accent); border-color: var(--accent); color: #fff; }
+  main { display: grid; grid-template-columns: 1fr 1fr 1fr 1.25fr; gap: 16px; padding: 16px 24px; align-items: start; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr 1fr; } }
+  .coluna h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 8px;
+               display: flex; justify-content: space-between; color: var(--muted); }
+  .coluna h2 b { color: var(--ink); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--c);
+          border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; animation: entra .35s ease-out; }
+  @keyframes entra { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .card .topo { display: flex; justify-content: space-between; font-weight: 600; }
+  .card .meta { color: var(--muted); font-size: 12px; margin: 2px 0 6px; }
+  .card ul { margin: 0 0 8px; padding-left: 18px; }
+  .vazio { color: var(--muted); font-size: 13px; padding: 12px; border: 1px dashed var(--line); border-radius: 8px; text-align: center; }
+  .log { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; max-height: calc(100vh - 190px);
+         overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .log div { padding: 4px 10px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 62px 96px 1fr; gap: 8px; }
+  .log div:first-child { animation: entra .35s ease-out; }
+  .tag { font-weight: 600; }
+  .tag.kafka { color: var(--kafka); } .tag.ponte { color: var(--ponte); } .tag.rabbit { color: var(--rabbit); }
+  .tag.api { color: var(--muted); } .falha { color: var(--erro); }
+  .legenda { font-size: 12px; color: var(--muted); margin: 0 0 8px; }
+  #conexao { font-size: 12px; color: var(--muted); }
+  #conexao.ok::before { content: "● "; color: var(--pronto); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Painel da cozinha <small>· Raízes Recife, Boa Viagem</small></h1>
+  <nav>
+    <span id="conexao">conectando…</span>
+    <a href="http://localhost:8085" target="_blank">Kafka UI</a>
+    <a href="http://localhost:15672" target="_blank">RabbitMQ</a>
+    <a href="/swagger-ui.html" target="_blank">Swagger</a>
+  </nav>
+</header>
+
+<div class="acoes">
+  <span>Simular pedido:</span>
+  <button class="primario" data-canal="APP">App (Maria)</button>
+  <button data-canal="WEB">Web (Maria)</button>
+  <button data-canal="BALCAO">Balcão (atendente)</button>
+  <button data-canal="APP" data-recusar="1">App com pagamento recusado</button>
+  <button id="rajada">Rajada de 10 pedidos</button>
+</div>
+
+<main>
+  <section class="coluna"><h2>Pagos, aguardando <b id="n-PAGO">0</b></h2><div id="col-PAGO"></div></section>
+  <section class="coluna"><h2>Em preparo <b id="n-EM_PREPARO">0</b></h2><div id="col-EM_PREPARO"></div></section>
+  <section class="coluna"><h2>Prontos <b id="n-PRONTO">0</b></h2><div id="col-PRONTO"></div></section>
+  <section class="coluna">
+    <h2>Mensagens nos brokers</h2>
+    <p class="legenda"><span class="tag kafka">kafka</span> evento consumido ·
+      <span class="tag ponte">kafka→rabbit</span> virou tarefa ·
+      <span class="tag rabbit">rabbit</span> worker de notificação</p>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+
+<script>
+const SENHA = "Senha@123";
+const USUARIOS = { cliente: "maria@cliente.example", atendente: "atendente.recife@raizes.example", cozinha: "cozinha.recife@raizes.example" };
+const PROXIMO = { PAGO: ["EM_PREPARO", "Iniciar preparo", "cozinha"], EM_PREPARO: ["PRONTO", "Marcar pronto", "cozinha"], PRONTO: ["ENTREGUE", "Entregar", "atendente"] };
+const COR = { PAGO: "var(--pago)", EM_PREPARO: "var(--preparo)", PRONTO: "var(--pronto)" };
+const tokens = {};
+const pedidos = new Map();
+let cardapio = [];
+
+async function token(perfil) {
+  if (!tokens[perfil]) {
+    const r = await fetch("/auth/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: USUARIOS[perfil], senha: SENHA }) });
+    if (!r.ok) throw new Error("login de " + perfil + " falhou");
+    tokens[perfil] = (await r.json()).accessToken;
+  }
+  return tokens[perfil];
+}
+
+async function api(perfil, metodo, url, corpo, headers = {}) {
+  const r = await fetch(url, { method: metodo, headers: { "Content-Type": "application/json",
+    Authorization: "Bearer " + await token(perfil), ...headers }, body: corpo ? JSON.stringify(corpo) : undefined });
+  const dados = r.status === 204 ? null : await r.json().catch(() => null);
+  if (!r.ok) throw new Error((dados && (dados.mensagem || dados.message || dados.codigo)) || r.status);
+  return dados;
+}
+
+async function carregarCardapio() {
+  const r = await (await fetch("/unidades/1/cardapio")).json();
+  cardapio = (r.itens || r).filter(i => i.disponivel);
+}
+
+async function simularPedido(canal, recusar) {
+  if (!cardapio.length) await carregarCardapio();
+  const perfil = canal === "BALCAO" ? "atendente" : "cliente";
+  const escolhidos = [...cardapio].sort(() => Math.random() - .5).slice(0, 1 + Math.floor(Math.random() * 3));
+  try {
+    const pedido = await api(perfil, "POST", "/pedidos", { unidadeId: 1, canalPedido: canal, formaPagamento: "PIX",
+      itens: escolhidos.map(i => ({ produtoId: i.produtoId, quantidade: 1 })) });
+    linhaLocal("api", `POST /pedidos → pedido #${pedido.id} criado (${canal}), evento gravado na outbox`);
+    await api(perfil, "POST", `/pedidos/${pedido.id}/pagamentos`, { simulacao: recusar ? "RECUSAR" : "APROVAR" },
+      { "Idempotency-Key": crypto.randomUUID() });
+    linhaLocal("api", `POST /pedidos/${pedido.id}/pagamentos → ${recusar ? "recusado" : "aprovado"}`);
+  } catch (e) {
+    linhaLocal("api", "Erro: " + e.message, true);
+    if (String(e.message).toLowerCase().includes("estoque")) await carregarCardapio();
+  }
+}
+
+async function avancar(id, status) {
+  const [novo, , perfil] = PROXIMO[status];
+  try {
+    await api(perfil, "PATCH", `/pedidos/${id}/status`, { status: novo });
+    linhaLocal("api", `PATCH /pedidos/${id}/status → ${novo}`);
+  } catch (e) { linhaLocal("api", "Erro: " + e.message, true); }
+}
+
+function render() {
+  for (const status of Object.keys(PROXIMO)) {
+    const lista = [...pedidos.values()].filter(p => p.status === status).sort((a, b) => a.pedidoId - b.pedidoId);
+    document.getElementById("n-" + status).textContent = lista.length;
+    const col = document.getElementById("col-" + status);
+    const ids = lista.map(p => p.pedidoId + ":" + p.ocorridoEm).join();
+    if (col.dataset.ids === ids) continue;
+    col.dataset.ids = ids;
+    col.innerHTML = lista.length ? "" : '<div class="vazio">nenhum pedido</div>';
+    for (const p of lista) {
+      const el = document.createElement("div");
+      el.className = "card"; el.style.setProperty("--c", COR[status]);
+      el.innerHTML = `<div class="topo"><span>#${p.pedidoId}</span><span>${p.canalPedido}</span></div>
+        <div class="meta">R$ ${Number(p.total).toFixed(2).replace(".", ",")} · ${new Date(p.ocorridoEm).toLocaleTimeString("pt-BR")}</div>
+        <ul>${p.itens.map(i => `<li>${i.quantidade}× ${i.produto}</li>`).join("")}</ul>`;
+      const b = document.createElement("button");
+      b.textContent = PROXIMO[status][1];
+      b.onclick = () => { b.disabled = true; avancar(p.pedidoId, status); };
+      el.appendChild(b);
+      col.appendChild(el);
+    }
+  }
+}
+
+function linha({ hora, origem, texto }, falha) {
+  const el = document.createElement("div");
+  const classe = origem === "kafka→rabbit" ? "ponte" : origem;
+  const ruim = falha || /✖|☠|Erro/.test(texto);
+  el.innerHTML = `<span>${hora}</span><span class="tag ${classe}">${origem}</span><span class="${ruim ? "falha" : ""}"></span>`;
+  el.lastChild.textContent = texto;
+  const log = document.getElementById("log");
+  log.prepend(el);
+  while (log.children.length > 200) log.lastChild.remove();
+}
+
+function linhaLocal(origem, texto, falha) {
+  linha({ hora: new Date().toLocaleTimeString("pt-BR"), origem, texto }, falha);
+}
+
+function aplicar(e) {
+  if (["PAGO", "EM_PREPARO", "PRONTO"].includes(e.status)) pedidos.set(e.pedidoId, e);
+  else pedidos.delete(e.pedidoId);
+}
+
+function conectar() {
+  const fonte = new EventSource("/painel/stream");
+  const st = document.getElementById("conexao");
+  fonte.onopen = () => { st.textContent = "ao vivo"; st.className = "ok"; };
+  fonte.onerror = () => { st.textContent = "reconectando…"; st.className = ""; };
+  fonte.addEventListener("snapshot", ev => {
+    const s = JSON.parse(ev.data);
+    pedidos.clear(); s.pedidos.forEach(aplicar);
+    document.getElementById("log").innerHTML = ""; s.log.forEach(l => linha(l));
+    render();
+  });
+  fonte.addEventListener("pedido", ev => { aplicar(JSON.parse(ev.data)); render(); });
+  fonte.addEventListener("log", ev => linha(JSON.parse(ev.data)));
+}
+
+document.querySelectorAll("[data-canal]").forEach(b =>
+  b.onclick = () => simularPedido(b.dataset.canal, b.dataset.recusar));
+document.getElementById("rajada").onclick = async () => {
+  const canais = ["APP", "WEB", "BALCAO", "PICKUP", "APP"];
+  await Promise.all(Array.from({ length: 10 }, (_, i) => simularPedido(canais[i % canais.length], i === 7)));
+};
+render();
+conectar();
+</script>
+</body>
+</html>

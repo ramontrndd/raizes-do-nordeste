@@ -1,6 +1,6 @@
 # Raízes do Nordeste — API Back-End
 
-API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchonetes **Raízes do Nordeste**. Ela cobre cardápio e estoque por unidade, pedidos, integração com um gateway de pagamento (simulado), programa de fidelidade com consentimento (LGPD) e auditoria de operações sensíveis.
+API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchonetes **Raízes do Nordeste**. Ela cobre cardápio e estoque por unidade, pedidos, integração com um gateway de pagamento (simulado), programa de fidelidade com consentimento (LGPD), auditoria de operações sensíveis e mensageria com Kafka e RabbitMQ.
 
 > Projeto Multidisciplinar — Trilha Back-End.
 
@@ -12,6 +12,9 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 | Swagger UI (local) | http://localhost:8080/swagger-ui.html |
 | OpenAPI JSON (local) | http://localhost:8080/v3/api-docs |
 | Health check (local) | http://localhost:8080/actuator/health |
+| Painel da cozinha (local) | http://localhost:8080/painel.html |
+| Kafka UI (local) | http://localhost:8085 |
+| Administração do RabbitMQ (local) | http://localhost:15672 (`raizes` / `raizes`) |
 | Coleção Postman | [`postman/raizes-do-nordeste.postman_collection.json`](postman/raizes-do-nordeste.postman_collection.json) + [environment](postman/raizes-do-nordeste.postman_environment.json) |
 | Diagramas (UML e DER) | [`docs/diagramas/`](docs/diagramas/) |
 | Casos de uso detalhados | [`docs/casos-de-uso.md`](docs/casos-de-uso.md) |
@@ -32,6 +35,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 - [x] Fidelidade e consentimento (LGPD)
 - [x] Auditoria
 - [x] Coleção Postman e plano de testes
+- [x] Mensageria: eventos do pedido no Kafka e notificações no RabbitMQ
 
 ## Tecnologias
 
@@ -41,6 +45,7 @@ API REST multicanal (App, Totem, Balcão, Pick-up e Web) para a rede de lanchone
 | Framework | Spring Boot 4.2 (Web MVC, Data JPA, Validation, Security, Actuator) |
 | Banco de dados | PostgreSQL 17 |
 | Versionamento do banco | Liquibase |
+| Mensageria | Apache Kafka 4.1 (eventos do pedido) e RabbitMQ 4.1 (notificações) |
 | Autenticação | JWT (OAuth2 Resource Server, HS256) + BCrypt |
 | Documentação | springdoc-openapi (Swagger UI) |
 | Testes | JUnit 5, Spring Boot Test, Testcontainers |
@@ -77,18 +82,31 @@ cp .env.example .env
 | `JWT_EXPIRATION_SECONDS` | `3600` | Validade do token |
 | `PAGAMENTO_TIMEOUT_MS` | `2000` | Tempo máximo de espera pelo gateway de pagamento |
 | `VALIDAR_HORARIO_FUNCIONAMENTO` | `true` | Recusa pedidos fora do horário da unidade. Use `false` para demonstrar a API a qualquer hora |
+| `MENSAGERIA_HABILITADA` | `true` | Liga Kafka, RabbitMQ e a publicação da outbox. Com `false`, a API funciona só com o PostgreSQL |
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Endereço do Kafka |
+| `RABBITMQ_HOST` | `localhost` | Host do RabbitMQ |
+| `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` | `raizes` / `raizes` | Credenciais do RabbitMQ |
+| `NOTIFICACOES_TAXA_FALHA` | `0.3` | Probabilidade (0 a 1) de falha simulada no envio de notificações, para demonstrar retry e DLQ |
 | `LIQUIBASE_CONTEXTS` | `seed` | `seed` carrega os dados iniciais de demonstração |
 
-### 3. Subir o banco de dados
+### 3. Subir o banco de dados e os brokers
 ```bash
 docker compose up -d
 ```
+Sobe o PostgreSQL, o Kafka, o Kafka UI e o RabbitMQ.
+
+Para usar a API sem mensageria, suba só o banco com `docker compose up -d postgres` e defina no `.env`:
+```properties
+MENSAGERIA_HABILITADA=false
+MANAGEMENT_HEALTH_RABBIT_ENABLED=false
+```
+A segunda variável evita que o health check acuse a falta do RabbitMQ.
 
 ### 4. Iniciar a API
 ```bash
 ./mvnw spring-boot:run
 ```
-As migrations do Liquibase rodam automaticamente na inicialização: criam as 13 tabelas e carregam os dados de demonstração (seed). Não é preciso criar tabelas manualmente.
+As migrations do Liquibase rodam automaticamente na inicialização: criam as 15 tabelas e carregam os dados de demonstração (seed). Não é preciso criar tabelas manualmente.
 
 ### 5. Acessar a documentação
 Abra http://localhost:8080/swagger-ui.html. Para chamar rotas protegidas, use o botão **Authorize** e informe o token JWT.
@@ -103,7 +121,7 @@ docker compose --profile app up -d --build
 ```bash
 ./mvnw verify
 ```
-Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é preciso ter o Docker rodando). Sem Docker, esses testes são ignorados automaticamente.
+Os testes de integração sobem um PostgreSQL real com **Testcontainers**, e o de mensageria sobe também Kafka e RabbitMQ (é preciso ter o Docker rodando). Sem Docker, esses testes são ignorados automaticamente.
 
 | Classe | O que valida |
 |---|---|
@@ -121,7 +139,8 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers** (é pr
 | `ProgramaFidelidadeTest` | Unitário de domínio: 1 ponto por real, 100 pontos = R$ 5,00, múltiplos de 100 e limite de 50% |
 | `FidelidadeLgpdTest` | Crédito de pontos com consentimento e ausência sem ele, resgate com desconto e estorno no cancelamento, resgates inválidos (409/422), revogação do consentimento (apaga data de nascimento e para o acúmulo), exclusão da própria conta (anonimização, token invalidado, pedidos preservados), consulta de dados pessoais auditada e anonimização pelo ADMIN |
 | `AuditoriaControllerTest` | Consulta pelo ADMIN com filtros por ação, entidade e período, detalhes em JSON e `requestId`, ordem mais recente primeiro, período invertido (422), gerente (403) e sem token (401) |
-| `SchemaBancoDadosTest` | As migrations criam as 13 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
+| `MensageriaIntegracaoTest` | Com Kafka e RabbitMQ reais: pedido pago sai da outbox, atualiza o painel e gera um único push; mudança de status chega ao painel; notificação entregue duas vezes é descartada |
+| `SchemaBancoDadosTest` | As migrations criam as 15 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Coleção Postman
 
@@ -177,6 +196,7 @@ As migrations são arquivos **SQL** (formato *Liquibase formatted SQL*) em `src/
 | Arquivo | Conteúdo |
 |---|---|
 | `001-create-unidade.sql` … `013-create-auditoria-log.sql` | Uma tabela por arquivo, com chaves, índices e restrições (CHECK, UNIQUE, índice parcial e trigger de auditoria) |
+| `014-create-outbox-evento.sql` | Tabelas da mensageria: `outbox_evento` e `notificacao_enviada` |
 | `900-seed-dados-iniciais.sql` | Dados de demonstração (`context:seed`) |
 
 Exemplo de migration:
@@ -243,7 +263,7 @@ O projeto segue uma arquitetura em camadas com separação clara de responsabili
 src/main/java/br/com/raizesnordeste
 ├── domain/          Entidades, enums e regras de negócio (ex.: transições de status do pedido)
 ├── application/     Casos de uso que orquestram o fluxo (criar pedido, processar pagamento...)
-├── infrastructure/  Persistência, integração com gateway de pagamento (mock) e configurações
+├── infrastructure/  Persistência, mensageria, integração com gateway de pagamento (mock) e configurações
 └── api/             Controllers REST, DTOs de request/response e tratamento de erros
 
 src/main/resources
@@ -298,6 +318,7 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | Usuários / LGPD | `usuario`, `consentimento`, `fidelidade_movimento` |
 | Pedidos / Pagamentos | `pedido`, `item_pedido`, `pedido_status_historico`, `pagamento` |
 | Auditoria | `auditoria_log` |
+| Mensageria | `outbox_evento`, `notificacao_enviada` |
 
 ## Endpoints
 
@@ -332,6 +353,8 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | PATCH | `/pedidos/{id}/status` | COZINHA, ATENDENTE, GERENTE, ADMIN | Avança para `EM_PREPARO`, `PRONTO` ou `ENTREGUE` |
 | POST | `/pedidos/{id}/pagamentos` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Solicita pagamento ao gateway mock (header `Idempotency-Key`) |
 | GET | `/pedidos/{id}/pagamentos` | Autenticado | Tentativas de pagamento do pedido |
+| GET | `/painel` | Público (demonstração) | Pedidos na cozinha e últimas mensagens dos brokers |
+| GET | `/painel/stream` | Público (demonstração) | As mesmas informações ao vivo, via Server-Sent Events |
 
 A documentação completa, com exemplos de request/response e códigos de status, está no Swagger.
 
@@ -397,6 +420,38 @@ Após o pagamento, o status avança por `PATCH /pedidos/{id}/status`:
 | `ENTREGUE` | ATENDENTE, GERENTE, ADMIN |
 
 `PAGO` só é definido pela confirmação do pagamento (o histórico registra a mudança sem usuário, como ação do sistema) e `CANCELADO` só pelo endpoint de cancelamento (422 se enviado aqui). Cancelar um pedido `PAGO` estorna o pagamento no gateway; se o estorno falhar, o cancelamento inteiro é desfeito. Pagamentos, estornos e mudanças de status são registrados na auditoria.
+
+### Mensageria
+
+Cada mudança relevante no pedido vira um evento. O **Kafka** guarda o que aconteceu e pode ser lido por vários consumidores; o **RabbitMQ** distribui o trabalho de notificar o cliente, uma tarefa por vez.
+
+```
+pedido/pagamento → outbox_evento → Kafka (raizes.pedidos.eventos) ─┬→ painel da cozinha
+  (mesma transação)    (relay)                                     └→ roteador → RabbitMQ → worker de notificações
+```
+
+| Etapa | Como funciona |
+|---|---|
+| Outbox | O evento é gravado na mesma transação da operação. Se ela falha, o evento também é desfeito; se o Kafka estiver fora, o evento espera na tabela |
+| Publicação | O relay lê os pendentes a cada 500 ms, em ordem, e só marca como publicado após a confirmação do Kafka. `FOR UPDATE SKIP LOCKED` evita que duas instâncias publiquem o mesmo lote |
+| Ordem | A chave da mensagem é o ID do pedido: os eventos de um pedido ficam na mesma partição (o tópico tem 3) |
+| Painel da cozinha | Ao iniciar, relê o tópico desde o começo e reconstrói os pedidos em andamento |
+| Notificações | O roteador escolhe a fila pelo canal do pedido, e o worker faz o envio (simulado) |
+
+**Eventos publicados:** `PEDIDO_CRIADO`, `PEDIDO_PAGO`, `PAGAMENTO_RECUSADO`, `PEDIDO_EM_PREPARO`, `PEDIDO_PRONTO`, `PEDIDO_ENTREGUE` e `PEDIDO_CANCELADO`. Geram notificação: pedido pago, pagamento recusado, pedido pronto e pedido cancelado.
+
+| Canal do pedido | Fila no RabbitMQ | Notificação |
+|---|---|---|
+| `APP` | `notificacoes.push` | Push |
+| `WEB`, `PICKUP` | `notificacoes.email` | E-mail |
+| `TOTEM`, `BALCAO` | `notificacoes.painel` | Chamada no painel da loja |
+
+**Falhas e repetições:**
+- Uma notificação que falha espera 5 segundos em `notificacoes.retry` e volta para a fila de origem.
+- Após 3 tentativas, ela vai para `notificacoes.dlq`, com a fila de origem, o motivo e o número de tentativas nos headers.
+- A entrega é *at-least-once*: a mesma mensagem pode chegar mais de uma vez. O worker consulta `notificacao_enviada` pelo ID do evento e descarta a repetida.
+
+**Para ver funcionando:** abra http://localhost:8080/painel.html e use os botões para simular pedidos por canal, um pagamento recusado ou uma rajada de 10 pedidos. O painel mostra os pedidos e cada mensagem que passa pelos brokers. Com a taxa de falha padrão (30%), os retries aparecem em poucos pedidos; para ver a DLQ sempre, use `NOTIFICACOES_TAXA_FALHA=1`.
 
 ### Fidelidade
 

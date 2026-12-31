@@ -2,6 +2,8 @@ package br.com.raizesnordeste.application.pedido;
 
 import br.com.raizesnordeste.application.auditoria.AuditoriaService;
 import br.com.raizesnordeste.application.catalogo.ProdutoService;
+import br.com.raizesnordeste.application.eventos.EventosPedido;
+import br.com.raizesnordeste.application.eventos.PedidoEvento;
 import br.com.raizesnordeste.application.fidelidade.FidelidadeService;
 import br.com.raizesnordeste.application.pagamento.PagamentoService;
 import br.com.raizesnordeste.application.catalogo.UnidadeService;
@@ -70,6 +72,7 @@ public class PedidoService {
     private final AcessoPedido acessoPedido;
     private final PagamentoService pagamentoService;
     private final FidelidadeService fidelidadeService;
+    private final EventosPedido eventosPedido;
     private final Clock clock;
 
     // Pode ser desligado para demonstrações fora do horário das unidades (VALIDAR_HORARIO_FUNCIONAMENTO=false)
@@ -123,6 +126,7 @@ public class PedidoService {
         detalhes.put("total", pedido.getTotal());
         detalhes.put("pontosResgatados", pedido.getPontosResgatados());
         auditoriaService.registrar(solicitante.id(), "PEDIDO_CRIADO", "PEDIDO", pedido.getId(), detalhes);
+        eventosPedido.registrar(PedidoEvento.PEDIDO_CRIADO, pedido);
         return pedido;
     }
 
@@ -175,6 +179,7 @@ public class PedidoService {
         detalhes.put("statusAnterior", anterior);
         detalhes.put("motivo", motivo);
         auditoriaService.registrar(solicitante.id(), "PEDIDO_CANCELADO", "PEDIDO", pedido.getId(), detalhes);
+        eventosPedido.registrar(PedidoEvento.PEDIDO_CANCELADO, pedido);
         return detalhar(id, solicitante);
     }
 
@@ -198,6 +203,7 @@ public class PedidoService {
         detalhes.put("de", anterior);
         detalhes.put("para", novo);
         auditoriaService.registrar(solicitante.id(), "PEDIDO_STATUS_ALTERADO", "PEDIDO", pedido.getId(), detalhes);
+        eventosPedido.registrar("PEDIDO_" + novo.name(), pedido);
         return detalhar(id, solicitante);
     }
 

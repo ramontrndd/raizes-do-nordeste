@@ -31,6 +31,26 @@ spring:
   jackson:
     default-property-inclusion: non_null
 
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      # Só considera publicado quando todas as réplicas confirmam; com idempotência o producer não duplica em retry
+      acks: all
+      properties:
+        enable.idempotence: true
+    consumer:
+      auto-offset-reset: earliest
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:raizes}
+    password: ${RABBITMQ_PASSWORD:raizes}
+    listener:
+      simple:
+        # Mensagem com erro não volta para o início da fila: vai para o dead letter exchange (retry)
+        default-requeue-rejected: false
+
 server:
   port: ${SERVER_PORT:8080}
   error:
@@ -46,6 +66,17 @@ app:
   pedidos:
     # Recusa pedidos fora do horário de funcionamento da unidade (409 UNIDADE_FECHADA)
     validar-horario-funcionamento: ${VALIDAR_HORARIO_FUNCIONAMENTO:true}
+  mensageria:
+    # Liga Kafka, RabbitMQ e o relay da outbox. Com false, os eventos só ficam gravados na tabela outbox_evento
+    habilitada: ${MENSAGERIA_HABILITADA:true}
+    topico-pedidos: raizes.pedidos.eventos
+    outbox:
+      intervalo-ms: 500
+  notificacoes:
+    # Probabilidade de o "provedor" de push/e-mail falhar, para ver retry e DLQ acontecendo (0 a 1)
+    taxa-falha: ${NOTIFICACOES_TAXA_FALHA:0.3}
+    max-tentativas: 3
+    retry-ms: 5000
   pagamento:
     # Tempo máximo de espera pelo gateway. Acima disso a tentativa fica com status ERRO
     timeout-ms: ${PAGAMENTO_TIMEOUT_MS:2000}
@@ -72,6 +103,10 @@ management:
         enabled: true
 
 logging:
+  level:
+    # O worker registra as próprias falhas; evita o stack trace do Spring AMQP a cada retry simulado
+    org.springframework.amqp.rabbit.listener.ConditionalRejectingErrorHandler: ERROR
+    org.apache.kafka: WARN
   pattern:
     # requestId em todas as linhas de log (correlação com a resposta de erro e a auditoria)
     level: "%5p [requestId=%X{requestId:-}]"

@@ -204,6 +204,30 @@ package "Auditoria" #F7F0FA {
   }
 }
 
+' ---------------------------------------------------------------- Mensageria
+package "Mensageria" #EEF6F7 {
+  entity "outbox_evento" as outbox {
+    * id : BIGINT <<PK>>
+    --
+    * evento_id : UUID <<UK>>
+    * agregado : VARCHAR(50)
+    * agregado_id : VARCHAR(50)
+    * tipo : VARCHAR(50)
+    * payload : JSONB
+    * criado_em : TIMESTAMPTZ
+      publicado_em : TIMESTAMPTZ
+  }
+
+  entity "notificacao_enviada" as notif {
+    * notificacao_id : VARCHAR(80) <<PK>>
+    --
+    * canal : VARCHAR(20)
+    * pedido_id : BIGINT
+    * tentativas : INTEGER
+    * enviado_em : TIMESTAMPTZ
+  }
+}
+
 ' ================================================================ Relacionamentos
 ' Rede
 unidade  ||--o{ cardapio : "oferece"
@@ -231,6 +255,10 @@ pedido   |o--o{ fid      : "gera pontos"
 ' Auditoria
 usuario  |o--o{ audit    : "executa ação"
 
+' Mensageria: sem FK (referência lógica), só posiciona o pacote
+mov -[hidden]- outbox
+outbox -[hidden]right- notif
+
 legend right
   **Enums (CHECK)**
   regiao: NORTE, NORDESTE, CENTRO_OESTE, SUDESTE, SUL
@@ -252,5 +280,6 @@ legend right
   pedido: total = subtotal - desconto
   item_pedido: subtotal = quantidade * preco_unitario
   auditoria_log: append-only (trigger bloqueia UPDATE/DELETE)
+  outbox_evento e notificacao_enviada: referem-se ao pedido sem FK
 endlegend
 @enduml

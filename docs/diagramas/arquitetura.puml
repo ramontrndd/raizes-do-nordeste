@@ -32,6 +32,7 @@ package "api" as API #F2E6D0 {
 package "application" as APP #FBF7F0 {
   [Casos de uso\nPedidoService, PagamentoService,\nEstoqueService, FidelidadeService] as SVC
   [AuditoriaService] as AUD
+  [EventosPedido\ngrava na outbox] as EVT
   interface "GatewayPagamento" as PORTA
 }
 
@@ -43,9 +44,15 @@ package "domain" as DOM #F4FAF1 {
 package "infrastructure (saída)" as INFRA_OUT #F3F7FB {
   [Repositórios JPA] as REPO
   [GatewayPagamentoMock] as MOCK
+  [OutboxRelay] as RELAY
+  [PainelCozinhaConsumer] as PAINEL
+  [NotificacaoRoteador] as ROT
+  [NotificacaoWorker\nretry e DLQ] as WORKER
 }
 
 database "PostgreSQL\nmigrations Liquibase" as DB
+queue "Kafka\nraizes.pedidos.eventos" as KAFKA
+queue "RabbitMQ\nnotificações" as RABBIT
 cloud "Provedor de pagamento\n(futuro)" as EXT
 
 Canais --> RID : HTTP / JSON
@@ -63,11 +70,19 @@ SVC --> REPO
 MOCK ..|> PORTA
 MOCK ..> EXT : substituível
 REPO --> DB
+SVC --> EVT
+EVT --> DB : outbox_evento
+RELAY --> DB : lê pendentes
+RELAY --> KAFKA
+KAFKA --> PAINEL
+KAFKA --> ROT
+ROT --> RABBIT
+RABBIT --> WORKER
 
 legend right
   api: entrada HTTP, validação e formato das respostas.
   application: orquestra os casos de uso e as transações.
   domain: regras de negócio, sem dependência de framework web.
-  infrastructure: segurança, persistência e integrações externas.
+  infrastructure: segurança, persistência, mensageria e integrações externas.
 endlegend
 @enduml
