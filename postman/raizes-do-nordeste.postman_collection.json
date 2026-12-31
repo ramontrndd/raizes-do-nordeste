@@ -2041,6 +2041,43 @@
           ]
         }
       ]
+    },
+    {
+      "name": "08 - Painel da cozinha",
+      "item": [
+        {
+          "name": "Painel sem token e sem dados do cliente (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/painel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "painel"
+              ]
+            },
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Traz pedidos e log', () => pm.expect(pm.response.json()).to.include.keys('pedidos', 'log'));",
+                  "pm.test('Não expõe cliente nem valor', () => {",
+                  "    pm.response.json().pedidos.forEach(p => pm.expect(p).to.not.have.any.keys('clienteId', 'total'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

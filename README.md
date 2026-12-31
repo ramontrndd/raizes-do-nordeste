@@ -139,7 +139,7 @@ Os testes de integração sobem um PostgreSQL real com **Testcontainers**, e o d
 | `ProgramaFidelidadeTest` | Unitário de domínio: 1 ponto por real, 100 pontos = R$ 5,00, múltiplos de 100 e limite de 50% |
 | `FidelidadeLgpdTest` | Crédito de pontos com consentimento e ausência sem ele, resgate com desconto e estorno no cancelamento, resgates inválidos (409/422), revogação do consentimento (apaga data de nascimento e para o acúmulo), exclusão da própria conta (anonimização, token invalidado, pedidos preservados), consulta de dados pessoais auditada e anonimização pelo ADMIN |
 | `AuditoriaControllerTest` | Consulta pelo ADMIN com filtros por ação, entidade e período, detalhes em JSON e `requestId`, ordem mais recente primeiro, período invertido (422), gerente (403) e sem token (401) |
-| `MensageriaIntegracaoTest` | Com Kafka e RabbitMQ reais: pedido pago sai da outbox, atualiza o painel e gera um único push; mudança de status chega ao painel; notificação entregue duas vezes é descartada |
+| `MensageriaIntegracaoTest` | Com Kafka e RabbitMQ reais: pedido pago sai da outbox, atualiza o painel e gera um único push; mudança de status chega ao painel; notificação entregue duas vezes é descartada; o painel público não expõe cliente nem valor |
 | `SchemaBancoDadosTest` | As migrations criam as 15 tabelas do DER, o seed é carregado e o banco aplica as regras: estoque nunca negativo, canal de pedido válido, no máximo um pagamento aprovado por pedido, `Idempotency-Key` única e auditoria somente inserção |
 
 ## Coleção Postman
@@ -149,7 +149,7 @@ A pasta `postman/` contém a coleção e o environment local.
 1. No Postman, importe os dois arquivos (**Import** > selecione `raizes-do-nordeste.postman_collection.json` e `raizes-do-nordeste.postman_environment.json`).
 2. Selecione o environment **Raízes do Nordeste - Local** (`baseUrl` = `http://localhost:8080`).
 3. Com a API rodando e o seed carregado, abra o **Collection Runner** e execute a coleção inteira, **na ordem das pastas**:
-   `01 - Auth` → `02 - Catálogo` → `03 - Pedidos` → `04 - Pagamento` → `05 - Status do pedido` → `06 - Fidelidade e LGPD` → `07 - Auditoria`.
+   `01 - Auth` → `02 - Catálogo` → `03 - Pedidos` → `04 - Pagamento` → `05 - Status do pedido` → `06 - Fidelidade e LGPD` → `07 - Auditoria` → `08 - Painel da cozinha`.
 
 Os logins da pasta `01 - Auth` salvam os tokens de cada perfil no environment, e as requisições seguintes reaproveitam os IDs criados (pedido pago, pedido recusado). Cada requisição tem asserções de status e de conteúdo, e um teste da coleção confere que **todo erro** segue o formato padrão e traz o header `X-Request-Id`. A coleção pode ser executada várias vezes sobre o mesmo banco.
 
@@ -353,7 +353,7 @@ Fonte editável em [`docs/diagramas/der.puml`](docs/diagramas/der.puml) (PlantUM
 | PATCH | `/pedidos/{id}/status` | COZINHA, ATENDENTE, GERENTE, ADMIN | Avança para `EM_PREPARO`, `PRONTO` ou `ENTREGUE` |
 | POST | `/pedidos/{id}/pagamentos` | CLIENTE, ATENDENTE, GERENTE, ADMIN | Solicita pagamento ao gateway mock (header `Idempotency-Key`) |
 | GET | `/pedidos/{id}/pagamentos` | Autenticado | Tentativas de pagamento do pedido |
-| GET | `/painel` | Público (demonstração) | Pedidos na cozinha e últimas mensagens dos brokers |
+| GET | `/painel` | Público (demonstração) | Pedidos na cozinha (número, canal, status e itens) e últimas mensagens dos brokers |
 | GET | `/painel/stream` | Público (demonstração) | As mesmas informações ao vivo, via Server-Sent Events |
 
 A documentação completa, com exemplos de request/response e códigos de status, está no Swagger.
@@ -451,7 +451,7 @@ pedido/pagamento → outbox_evento → Kafka (raizes.pedidos.eventos) ─┬→ 
 - Após 3 tentativas, ela vai para `notificacoes.dlq`, com a fila de origem, o motivo e o número de tentativas nos headers.
 - A entrega é *at-least-once*: a mesma mensagem pode chegar mais de uma vez. O worker consulta `notificacao_enviada` pelo ID do evento e descarta a repetida.
 
-**Para ver funcionando:** abra http://localhost:8080/painel.html e use os botões para simular pedidos por canal, um pagamento recusado ou uma rajada de 10 pedidos. O painel mostra os pedidos e cada mensagem que passa pelos brokers. Com a taxa de falha padrão (30%), os retries aparecem em poucos pedidos; para ver a DLQ sempre, use `NOTIFICACOES_TAXA_FALHA=1`.
+**Para ver funcionando:** abra http://localhost:8080/painel.html e use os botões para simular pedidos por canal, um pagamento recusado ou uma rajada de 10 pedidos. O painel mostra os pedidos e cada mensagem que passa pelos brokers. Como é público, não exibe dados do cliente nem valores. Com a taxa de falha padrão (30%), os retries aparecem em poucos pedidos; para ver a DLQ sempre, use `NOTIFICACOES_TAXA_FALHA=1`.
 
 ### Fidelidade
 

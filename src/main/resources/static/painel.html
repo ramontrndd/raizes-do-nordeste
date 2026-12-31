@@ -151,7 +151,7 @@ function render() {
       const el = document.createElement("div");
       el.className = "card"; el.style.setProperty("--c", COR[status]);
       el.innerHTML = `<div class="topo"><span>#${p.pedidoId}</span><span>${p.canalPedido}</span></div>
-        <div class="meta">R$ ${Number(p.total).toFixed(2).replace(".", ",")} · ${new Date(p.ocorridoEm).toLocaleTimeString("pt-BR")}</div>
+        <div class="meta">${new Date(p.ocorridoEm).toLocaleTimeString("pt-BR")}</div>
         <ul>${p.itens.map(i => `<li>${i.quantidade}× ${i.produto}</li>`).join("")}</ul>`;
       const b = document.createElement("button");
       b.textContent = PROXIMO[status][1];
@@ -165,7 +165,7 @@ function render() {
 function linha({ hora, origem, texto }, falha) {
   const el = document.createElement("div");
   const classe = origem === "kafka→rabbit" ? "ponte" : origem;
-  const ruim = falha || /✖|☠|Erro/.test(texto);
+  const ruim = falha || /falhou|Erro/.test(texto);
   el.innerHTML = `<span>${hora}</span><span class="tag ${classe}">${origem}</span><span class="${ruim ? "falha" : ""}"></span>`;
   el.lastChild.textContent = texto;
   const log = document.getElementById("log");
