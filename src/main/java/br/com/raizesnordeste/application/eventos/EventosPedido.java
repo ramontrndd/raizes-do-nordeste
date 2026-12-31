@@ -14,11 +14,7 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.UUID;
 
-/**
- * Registra eventos do pedido na tabela outbox, dentro da transação da operação (Transactional Outbox).
- * Não publica direto no Kafka: se o commit falhar, o evento some junto; se o Kafka estiver fora, o evento espera
- * na tabela até o {@code OutboxRelay} conseguir publicar. Assim banco e broker nunca divergem (problema do dual write).
- */
+/** Grava o evento na outbox, na mesma transação da operação. O OutboxRelay publica no Kafka depois. */
 @Service
 @RequiredArgsConstructor
 public class EventosPedido {

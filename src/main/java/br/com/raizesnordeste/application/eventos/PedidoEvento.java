@@ -4,10 +4,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
 
-/**
- * Evento de domínio publicado no Kafka a cada mudança relevante no pedido.
- * Carrega o estado completo (event-carried state transfer): quem consome não precisa consultar a API.
- */
+/** Evento do pedido publicado no Kafka, com o estado completo para o consumidor não precisar consultar a API. */
 public record PedidoEvento(String eventoId, String tipo, Long pedidoId, Long unidadeId, String unidade, Long clienteId,
                            String canalPedido, String status, BigDecimal total, List<Item> itens, Instant ocorridoEm) {
 

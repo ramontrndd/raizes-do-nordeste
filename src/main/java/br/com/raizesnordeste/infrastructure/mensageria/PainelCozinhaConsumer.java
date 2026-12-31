@@ -13,10 +13,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.util.Map;
 
-/**
- * Consumer group "painel-cozinha". Ao iniciar, volta ao começo do tópico e reconstrói o painel lendo todo o histórico:
- * o Kafka guarda os eventos (retenção), então a projeção pode ser refeita a qualquer momento (replay).
- */
+/** Alimenta o painel da cozinha. Ao iniciar, relê o tópico desde o começo para reconstruir o estado. */
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "app.mensageria.habilitada", havingValue = "true")
